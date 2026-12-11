@@ -6,6 +6,10 @@ import sys
 
 
 THEOREMS = {
+    'BoolWhere.wide_bounds',
+    'BoolWhere.wide_exact',
+    'BoolWhere.arith_correct',
+    'BoolWhere.arith_cmp_correct',
     'BoolWhere.signedCmp_correct',
     'BoolWhere.eval_correct',
     'BoolWhere.select_range_correct',

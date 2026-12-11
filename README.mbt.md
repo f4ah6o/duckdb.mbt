@@ -9,6 +9,9 @@ DuckDB for MoonBit — native (`libduckdb`), Node.js (`@duckdb/node-api`), and b
 The pure engine uses a Lean-checked kernel for `WHERE` predicates built from Boolean
 logic and comparisons between an `INTEGER` column and an integer literal. Its [guarantee ledger](docs/BOOLEAN-WHERE-GUARANTEE.md)
 distinguishes the IR theorems from DuckDB 2.0.1 measurements and runtime tests.
+For direct `INTEGER` arithmetic, the [arithmetic ledger](docs/INTEGER-ARITH-GUARANTEE.md)
+explains when an evaluated row returns a value, NULL, or an overflow error, and why this
+does not determine whether an optimizer evaluates a guarded expression.
 
 ## Packages
 

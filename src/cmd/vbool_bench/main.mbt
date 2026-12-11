@@ -3,6 +3,10 @@
 /// Warm the plan and runtime before recording seven end-to-end samples.
 /// The two predicates are equivalent on all input rows to hold output cost fixed.
 fn main {
+  if @env.args().contains("--stage3") {
+    stage3()
+    return
+  }
   let db = @engine.Database::new()
   let rows = 65536
   let stage2 = @env.args().contains("--stage2")

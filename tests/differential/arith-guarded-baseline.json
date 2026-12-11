@@ -1,0 +1,2436 @@
+{
+  "commit": "c391fb688b77d9921a561044e3aec21811520005",
+  "target": "js",
+  "version": "v2.0.1",
+  "seed": 2702376963,
+  "observations": [
+    {
+      "sql": "SELECT id, g AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE g AND (a + b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 AND g FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, g OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE g OR (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 OR g FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (NOT g) AND (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 AND (NOT g) FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (NOT g) OR (a + b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 OR (NOT g) FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE TRUE AND (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 AND TRUE FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE TRUE OR (a + b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 OR TRUE FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE FALSE AND (a + b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 AND FALSE FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE FALSE OR (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 OR FALSE FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, NULL AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE NULL AND (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 AND NULL FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, NULL OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE NULL OR (a + b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a + b) > 0 OR NULL FROM ar_add0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, g AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE g AND (a - b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 AND g FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, g OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE g OR (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 OR g FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (NOT g) AND (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 AND (NOT g) FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (NOT g) OR (a - b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 OR (NOT g) FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE TRUE AND (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 AND TRUE FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE TRUE OR (a - b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 OR TRUE FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE FALSE AND (a - b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 AND FALSE FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE FALSE OR (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 OR FALSE FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, NULL AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE NULL AND (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 AND NULL FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, NULL OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE NULL OR (a - b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a - b) > 0 OR NULL FROM ar_sub0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, g AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE g AND (a * b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 AND g FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, g OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE g OR (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 OR g FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR g ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (NOT g) AND (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 AND (NOT g) FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (NOT g) OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (NOT g) OR (a * b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 OR (NOT g) FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR (NOT g) ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE TRUE AND (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 AND TRUE FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, TRUE OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE TRUE OR (a * b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 OR TRUE FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR TRUE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE FALSE AND (a * b) > 0 ORDER BY id",
+      "execute": {
+        "rows": [],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 AND FALSE FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, FALSE OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE FALSE OR (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 OR FALSE FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR FALSE ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, NULL AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE NULL AND (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 AND NULL FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT id, NULL OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE NULL OR (a * b) > 0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id, (a * b) > 0 OR NULL FROM ar_mul0 ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR NULL ORDER BY id",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT FALSE AND (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE FALSE AND (2147483647 + 1 > 0)",
+      "execute": {
+        "rows": [],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) AND FALSE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND FALSE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT FALSE OR (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE FALSE OR (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) OR FALSE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR FALSE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT TRUE AND (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE TRUE AND (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) AND TRUE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND TRUE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT TRUE OR (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE TRUE OR (2147483647 + 1 > 0)",
+      "execute": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      },
+      "execute_reference": {
+        "rows": [
+          "1"
+        ],
+        "matchesOracle": true
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) OR TRUE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR TRUE",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT NULL AND (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE NULL AND (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) AND NULL",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND NULL",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT NULL OR (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE NULL OR (2147483647 + 1 > 0)",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT (2147483647 + 1 > 0) OR NULL",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    },
+    {
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR NULL",
+      "execute": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      },
+      "execute_reference": {
+        "error": {
+          "category": "invalid_input",
+          "message": "out of range: integer arithmetic on INTEGER"
+        },
+        "matchesOracle": false
+      }
+    }
+  ]
+}

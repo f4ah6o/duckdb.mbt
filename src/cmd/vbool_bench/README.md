@@ -39,3 +39,23 @@ taskset -c 2 node _build/js/release/build/cmd/vbool_bench/vbool_bench.js --stage
 | `(enabled AND score = 1) OR 1 < score` | stream | 33.439 | 19.658 | −41.2% |
 
 この条件では単一比較の中央値は悪化せず、混合述語の短縮は物理実行とストリームの両方で観測された。分布やターゲットを変えた場合の性能を示すものではない。
+
+## Stage 3: nullable INTEGER の加算投影・比較 WHERE
+
+```sh
+moon build src/cmd/vbool_bench --target js --release
+taskset -c 2 node _build/js/release/build/cmd/vbool_bench/vbool_bench.js --stage3
+```
+
+`(a INTEGER, b INTEGER)` に `(1,5),(-3,2),(NULL,4),(7,-3)` を繰り返して 65,536 行を投入する。`a` の NULL 率は 25%、`b` は 0%。`SELECT a + b FROM t` は 65,536 行（NULL 25%）、`SELECT a FROM t WHERE a + b >= 4` は 32,768 行（選択率 50%）を返す。各 4 行に対する期待値は DuckDB 2.0.1 で実測した投影 `[6,-1,NULL,4]`、絞り込み `[1,7]`。両モードで全行を計測前に照合し、計測中はチャンクを末尾まで消費して行数だけを確認する。
+
+比較元は `git archive c391fb6` を別ディレクトリに展開し、同じベンチパッケージをコピーしたもの。両版とも Pure MoonBit エンジンを通常設定で実行し、旧版の既存整数高速パスも有効なまま比較する。JS release、Node 26.15.0、moon 0.1.20261126、CPU 2 固定。旧→新→新→旧の順に別プロセスを起動し、各ケース・プロセスで最初の 3 回を除き、各版 14 回の中央値を比較する。
+
+| クエリ | モード | 旧 (ms) | Stage 3 (ms) | 時間の変化 |
+|---|---|---:|---:|---:|
+| 加算投影 | execute | 9.050 | 7.836 | −13.4% |
+| 加算投影 | stream | 30.801 | 21.628 | −29.8% |
+| 加算比較 WHERE | execute | 51.141 | 25.492 | −50.2% |
+| 加算比較 WHERE | stream | 35.983 | 24.893 | −30.8% |
+
+この入力では全ケースで中央値が短縮した。結果はオーバーフローのない加算、上記の分布・JS release に限ったものであり、他の演算や入力分布での性能を保証しない。

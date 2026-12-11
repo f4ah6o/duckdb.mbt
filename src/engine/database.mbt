@@ -3349,7 +3349,7 @@ fn project(
         )
       Item(expr~, as_name~) => {
         // Bind once here rather than re-resolving names on every evaluation.
-        let column = eval_bound(rel, bind_expr(schema, expr))
+        let column = varith_project(rel, bind_expr(schema, expr))
         let name = match as_name {
           Some(value) => value
           None => default_output_name(expr, position)

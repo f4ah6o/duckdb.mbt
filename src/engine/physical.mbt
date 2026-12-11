@@ -195,7 +195,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       let types : Array[LogicalType] = []
       for item in items {
         check_active_cancel()
-        let column = eval_bound(rel, item.bound)
+        let column = varith_project(rel, item.bound)
         names.push(item.name)
         types.push(column.logical_type)
         columns.push(column)
@@ -640,7 +640,11 @@ fn execute_physical_bounded(
       let types : Array[LogicalType] = []
       for item in items {
         check_active_cancel()
-        let column = eval_bound(rel, item.bound)
+        let column = if budget == 2147483647 {
+          varith_project(rel, item.bound)
+        } else {
+          eval_bound(rel, item.bound)
+        }
         names.push(item.name)
         types.push(column.logical_type)
         columns.push(column)
@@ -661,7 +665,7 @@ fn execute_physical_bounded(
       // alternative is a resumable scan, which is the next step, not this one.
       let mut read : Int32 = if budget < 1024 { budget } else { 1024 }
       let mut result : Relation? = None
-      let filter = prepare_filter(predicate)
+      let filter = prepare_filter(predicate, arithmetic=budget == 2147483647)
       while result is None {
         check_active_cancel()
         let scanned = execute_physical_bounded(input, read)

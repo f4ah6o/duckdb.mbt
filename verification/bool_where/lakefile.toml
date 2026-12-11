@@ -1,10 +1,17 @@
 name = "bool_where"
 version = "0.1.0"
-defaultTargets = ["BoolWhere", "generate"]
+defaultTargets = ["BoolWhere", "generate", "generateArith"]
 
 [[lean_lib]]
 name = "BoolWhere"
 
+[[lean_lib]]
+name = "Arith"
+
 [[lean_exe]]
 name = "generate"
 root = "Main"
+
+[[lean_exe]]
+name = "generateArith"
+root = "ArithMain"
