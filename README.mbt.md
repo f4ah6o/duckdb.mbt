@@ -2,6 +2,10 @@
 
 MoonBit bindings for DuckDB on native and JavaScript targets.
 
+The separate Pure MoonBit SQL engine uses a Lean-checked kernel for a bounded
+fragment of Boolean `WHERE`. Its [guarantee ledger](docs/BOOLEAN-WHERE-GUARANTEE.md)
+distinguishes the IR theorems from DuckDB 2.0.1 measurements and runtime tests.
+
 > **Upgrading from 0.6.4?** See [MIGRATION.md](MIGRATION.md) for the
 > 0.6.4 → 0.7.0 breaking changes (structured errors, 128-bit Decimal, typed
 > Arrow vectors, the `quack` package move) with before/after examples.

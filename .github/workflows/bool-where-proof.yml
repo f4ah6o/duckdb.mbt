@@ -1,0 +1,33 @@
+name: Boolean WHERE proof
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: verification/bool_where
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned Lean via elan
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y elan
+          elan toolchain install "$(<lean-toolchain)"
+      - name: Check kernel and proofs
+        run: lake build
+      - name: Audit transitive theorem dependencies
+        run: |
+          set -o pipefail
+          lake env lean Audit.lean | python3 ../../scripts/check_bool_where_axioms.py | tee "$RUNNER_TEMP/bool-where-axioms.json"
+      - name: Check generated runtime byte for byte
+        run: |
+          lake exe generate > "$RUNNER_TEMP/bool_where_generated.mbt"
+          diff -u ../../src/engine/bool_where_generated.mbt "$RUNNER_TEMP/bool_where_generated.mbt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bool-where-axioms
+          path: ${{ runner.temp }}/bool-where-axioms.json

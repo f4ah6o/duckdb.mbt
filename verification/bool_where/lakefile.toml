@@ -1,0 +1,10 @@
+name = "bool_where"
+version = "0.1.0"
+defaultTargets = ["BoolWhere", "generate"]
+
+[[lean_lib]]
+name = "BoolWhere"
+
+[[lean_exe]]
+name = "generate"
+root = "Main"
