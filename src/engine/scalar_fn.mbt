@@ -232,22 +232,6 @@ fn call_arg_is_integer_literal(arg : ScalarCallArg) -> Bool {
 }
 
 ///|
-/// Result type of a scalar call from argument TYPES alone, or an explicit refusal.
-///
-/// This is the entry point for callers that know only the types. It is exactly
-/// `scalar_type_for_call` with no literals, so a function that needs one refuses by name rather
-/// than inventing a result type.
-pub fn scalar_type(
-  name : String,
-  arg_types : Array[LogicalType],
-) -> LogicalType raise EngineError {
-  scalar_type_for_call(
-    name,
-    arg_types.map(fn(type_) { { type_, literal: None, } }),
-  )
-}
-
-///|
 /// Result type of a scalar call, with each argument's bind-time constant when one exists.
 fn scalar_type_for_call(
   name : String,
@@ -3846,15 +3830,6 @@ fn array_length_apply(
 }
 
 ///|
-/// Apply a scalar function to one row's already-evaluated arguments.
-pub fn scalar_apply(
-  name : String,
-  args : Array[Scalar],
-) -> Scalar raise EngineError {
-  scalar_apply_typed(name, args, LogicalType::Unknown)
-}
-
-///|
 /// A numeric scalar as a Double, for the functions that return DOUBLE anyway.
 ///
 /// `ln`, `log`, `log2`, `exp`, `ceil`, `floor` and `cos` all return DOUBLE, so converting a
@@ -4074,7 +4049,7 @@ fn scalar_apply_typed(
       }
     "length" | "len" =>
       match args[0] {
-        String(s) => Scalar::Int(s.length().to_int64())
+        String(s) => Scalar::Int(s.iter().count().to_int64())
         // DuckDB 2.0.1 has NO `length(BLOB)` overload: it answers a binder error and asks for
         // an explicit cast, while `octet_length(BLOB)` is the byte count. Answering the length
         // here would be a plausible wrong value, so the missing overload is a binder error.
@@ -4343,8 +4318,18 @@ fn scalar_apply_typed(
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
-        Double(v) => Scalar::Double(if v < 0.0 { -v } else { v })
-        Float(v) => Scalar::Float(if v < 0.0F { -v } else { v })
+        Double(v) =>
+          Scalar::Double(if v == 0.0 { 0.0 } else if v < 0.0 { -v } else { v })
+        Float(v) =>
+          Scalar::Float(
+            if v == 0.0F {
+              0.0F
+            } else if v < 0.0F {
+              -v
+            } else {
+              v
+            },
+          )
         // HUGEINT and DECIMAL are exact types, and `abs` must not approximate them: the
         // unscaled integer is negated and the scale is untouched. Before this arm existed,
         // `abs(sum(x))` -- SUM over an integer column is HUGEINT -- returned NULL, which is a

@@ -1,6 +1,18 @@
 ///|
 /// Result type of a binary operator, rejecting ill-typed operand combinations.
-pub fn binary_result_type(
+
+///|
+/// Whether `ty` can be implicitly cast to BOOLEAN in logical operators and CASE conditions.
+fn can_coerce_to_boolean(ty : LogicalType) -> Bool {
+  ty == Boolean ||
+  ty == Null ||
+  ty == Varchar ||
+  ty.is_numeric() ||
+  ty == Bignum
+}
+
+///|
+fn binary_result_type(
   op : BinaryOp,
   left : LogicalType,
   right : LogicalType,
@@ -115,8 +127,7 @@ pub fn binary_result_type(
   }
   match op {
     And | Or =>
-      if (left == Boolean || left == Null) &&
-        (right == Boolean || right == Null) {
+      if can_coerce_to_boolean(left) && can_coerce_to_boolean(right) {
         Boolean
       } else {
         raise EngineError::Binder(
@@ -342,6 +353,8 @@ pub fn binary_result_type(
             left.is_integer() &&
             right.is_integer() {
             promote_numeric(left, right)
+          } else if left == Float && right == Float {
+            Float
           } else {
             Double
           }
@@ -909,6 +922,15 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
     bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
+  } else if (
+      left == Varchar &&
+      (right.is_numeric() || right == Date || right == Timestamp)
+    ) ||
+    (
+      right == Varchar &&
+      (left.is_numeric() || left == Date || left == Timestamp)
+    ) {
+    true
   } else if left == Blob && right == Blob {
     // Two BLOBs compare bytewise, which is exactly what compare_scalars implements, so every
     // comparison operator is exact. A BLOB beside a VARCHAR stays a binder error here: DuckDB
@@ -982,6 +1004,16 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
 /// type: DuckDB answers `[NULL] = [1]` as false and `[] < [1]` as true, and both decisions only
 /// need the "NULL equals NULL and sorts last" rule, not a cast.
 fn list_elements_comparable(left : LogicalType, right : LogicalType) -> Bool {
+  if (
+      left == Varchar &&
+      (right.is_numeric() || right == Date || right == Timestamp)
+    ) ||
+    (
+      right == Varchar &&
+      (left.is_numeric() || left == Date || left == Timestamp)
+    ) {
+    return false
+  }
   left == Null || right == Null || comparable(left, right)
 }
 
@@ -1105,7 +1137,7 @@ fn floating_zero_divisor_is_ieee(op : BinaryOp) -> Bool {
 ///
 /// NULL propagates for every operator except AND/OR, whose three-valued tables are
 /// handled explicitly.
-pub fn eval_binary_scalar(
+fn eval_binary_scalar(
   op : BinaryOp,
   left : Scalar,
   right : Scalar,
@@ -1478,7 +1510,7 @@ fn expr_scalar_arg(
 ///|
 /// Infer the logical type of an expression without evaluating it, so that an empty
 /// input still yields a correctly typed result.
-pub fn infer_expr_type(
+fn infer_expr_type(
   rel : Relation,
   expr : Expr,
 ) -> LogicalType raise EngineError {
@@ -1644,7 +1676,7 @@ pub fn infer_expr_type(
 
 ///|
 /// Evaluate an expression over every row of `rel`, producing one typed column.
-pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
+fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
     // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
     // is bound. Reaching one here means that pass did not run on this route, which is an

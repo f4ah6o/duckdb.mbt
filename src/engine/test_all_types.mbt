@@ -7,7 +7,7 @@
 /// dates), and the nested columns are built from the same components their display form shows.
 /// `use_large_bignum := true` widens the bignum column to DuckDB's 8388607-byte bound, whose
 /// values this engine does not construct, so that form is refused by name.
-pub fn test_all_types_relation(
+fn test_all_types_relation(
   use_large_bignum : Bool,
 ) -> Relation raise EngineError {
   let large_bignum = test_all_types_large_bignum(use_large_bignum)

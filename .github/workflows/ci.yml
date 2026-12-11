@@ -166,6 +166,29 @@ jobs:
       - name: Check js
         run: moon check --target js
 
+      - name: Record Boolean logic and signed INTEGER comparisons on DuckDB 2.0.1
+        if: matrix.duckdb_node_api == '2.0.1-r.1'
+        run: |
+          node scripts/record_vbool_oracle.mjs
+          node scripts/record_arith_oracle.mjs
+          git diff --exit-code -- tests/differential/{vbool,arith}-oracle.json
+
+      - name: Preserve SQL, seed, version and complete measured rows
+        if: matrix.duckdb_node_api == '2.0.1-r.1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vbool-oracle
+          path: |
+            tests/differential/vbool-oracle.json
+            tests/differential/arith-oracle.json
+
+      - name: Replay the live oracle on native and WebAssembly engines
+        if: matrix.duckdb_node_api == '2.0.1-r.1'
+        run: |
+          for target in native wasm wasm-gc; do
+            moon test src/engine/vbool_adapter_wbtest.mbt src/engine/vbool_oracle_generated_wbtest.mbt src/engine/varith_adapter_wbtest.mbt src/engine/arith_oracle_generated_wbtest.mbt --target "$target"
+          done
+
       - name: Test js
         run: moon test --target js
 

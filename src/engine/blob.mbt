@@ -10,7 +10,7 @@
 /// The mapping is injective: a literal `\` in the output always begins an escape, so two
 /// different blobs never render to the same text. That is what lets the renderer double as
 /// the stable canonical form used for grouping and set-operation deduplication.
-pub fn blob_text(bytes : Bytes) -> String {
+fn blob_text(bytes : Bytes) -> String {
   let sb = StringBuilder()
   for b in bytes {
     let value = b.to_int()
@@ -45,7 +45,7 @@ fn blob_hex_digit(n : Int32) -> Char {
 /// errors, and a raw byte above 0x7F is an error because every non-ASCII byte must be
 /// escaped. The failures are CONVERSION errors, so `TRY_CAST` answers NULL for them while a
 /// plain cast does not: both behaviours are the oracle's.
-pub fn blob_from_varchar(text : String) -> Bytes raise EngineError {
+fn blob_from_varchar(text : String) -> Bytes raise EngineError {
   let chars = text.to_array()
   let out : Array[Byte] = []
   let n = chars.length()
@@ -119,7 +119,7 @@ fn blob_escape_token(chars : Array[Char], start : Int32) -> String {
 /// Oracle-checked on 2.0.1: `''` < `'A'` < `'a'` < `'ab'` < `'\xFF'`, and
 /// `'\x00'` < `'\x00\x00'`. The core library's `Compare for Bytes` is LENGTH-first, so it
 /// cannot be used here: length-first would order `'ab'` before `'a'`.
-pub fn blob_compare(left : Bytes, right : Bytes) -> Int32 {
+fn blob_compare(left : Bytes, right : Bytes) -> Int32 {
   let shared = if left.length() < right.length() {
     left.length()
   } else {

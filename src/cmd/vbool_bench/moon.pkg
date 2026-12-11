@@ -1,0 +1,7 @@
+import {
+  "f4ah6o/duckdb/engine",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")

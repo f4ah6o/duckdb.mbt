@@ -552,7 +552,7 @@ fn stats_of_bound_propagation(
 
 ///|
 /// The VARIANT value `STATS(expr)` answers over `rel`'s rows.
-pub fn stats_of_bound_expression(
+fn stats_of_bound_expression(
   rel : Relation,
   expr : BoundExpr,
 ) -> Scalar raise EngineError {

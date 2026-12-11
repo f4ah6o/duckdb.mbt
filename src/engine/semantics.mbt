@@ -607,7 +607,7 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
 ///
 /// NULL casts to NULL of the target type without consulting the value, which is what
 /// makes `CAST(NULL AS INTEGER)` well defined.
-pub fn cast_scalar(
+fn cast_scalar(
   value : Scalar,
   from : LogicalType,
   target : LogicalType,

@@ -7,6 +7,7 @@ priv struct SessionSettings {
   mut integer_division : Bool
   mut ieee_floating_point_ops : Bool
   mut error_on_division_by_zero : Bool
+  mut optimize : Bool
   mut default_order_descending : Bool
   mut default_collation : String
   mut max_expression_depth : Int32
@@ -21,6 +22,7 @@ fn SessionSettings::from_database(db : Database) -> SessionSettings {
     integer_division: db.integer_division,
     ieee_floating_point_ops: db.ieee_floating_point_ops,
     error_on_division_by_zero: db.error_on_division_by_zero,
+    optimize: db.optimize,
     default_order_descending: db.default_order_descending,
     default_collation: db.default_collation,
     max_expression_depth: db.max_expression_depth,
@@ -36,6 +38,7 @@ fn SessionSettings::copy(self : SessionSettings) -> SessionSettings {
     integer_division: self.integer_division,
     ieee_floating_point_ops: self.ieee_floating_point_ops,
     error_on_division_by_zero: self.error_on_division_by_zero,
+    optimize: self.optimize,
     default_order_descending: self.default_order_descending,
     default_collation: self.default_collation,
     max_expression_depth: self.max_expression_depth,
@@ -50,6 +53,7 @@ fn SessionSettings::apply_to_db(self : SessionSettings, db : Database) -> Unit {
   db.integer_division = self.integer_division
   db.ieee_floating_point_ops = self.ieee_floating_point_ops
   db.error_on_division_by_zero = self.error_on_division_by_zero
+  db.optimize = self.optimize
   db.default_order_descending = self.default_order_descending
   db.default_collation = self.default_collation
   db.max_expression_depth = self.max_expression_depth
@@ -66,6 +70,7 @@ fn SessionSettings::capture_from_db(
   self.integer_division = db.integer_division
   self.ieee_floating_point_ops = db.ieee_floating_point_ops
   self.error_on_division_by_zero = db.error_on_division_by_zero
+  self.optimize = db.optimize
   self.default_order_descending = db.default_order_descending
   self.default_collation = db.default_collation
   self.max_expression_depth = db.max_expression_depth
@@ -186,19 +191,11 @@ fn[T] with_connection_runtime(
     Some(c) => {
       let saved_settings = SessionSettings::from_database(c.db)
       c.settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      errdefer {
-        saved_settings.apply_to_db(c.db)
-        install_session_arithmetic(c.db)
-        install_session_collation(c.db)
-        c.mark_tx_aborted()
-      }
-      let res = with_active_connection(conn, work)
-      saved_settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      res
+      defer saved_settings.apply_to_db(c.db)
+      errdefer c.mark_tx_aborted()
+      with_exec_context(ExecContext::from_settings(c.settings), () => {
+        with_active_connection(conn, work)
+      })
     }
   }
 }
@@ -557,8 +554,6 @@ fn[T] Connection::run_in_context(
 
   self.settings.apply_to_db(db)
   db.prepared = self.prepared
-  install_session_arithmetic(db)
-  install_session_collation(db)
 
   match self.tx {
     Some(tx) => {
@@ -611,10 +606,12 @@ fn[T] Connection::run_in_context(
     }
   }
 
-  let outcome = with_active_connection(Some(self), fn() {
-    Ok(work()) catch {
-      err => Err(err)
-    }
+  let outcome = with_exec_context(ExecContext::from_settings(self.settings), () => {
+    with_active_connection(Some(self), fn() {
+      Ok(work()) catch {
+        err => Err(err)
+      }
+    })
   })
 
   match outcome {
@@ -1281,21 +1278,27 @@ fn Connection::parse_ordinary_statement(
   self : Connection,
   sql : String,
 ) -> Statement raise EngineError {
-  self.run_in_context(false, () => {
-    let expanded = expand_macro_calls(self.db, sql)
-    match
-      parse_sql_with(
-        expanded,
-        self.db.regex_match_operator_full,
-        default_order_descending=self.db.default_order_descending,
-        max_expression_depth=self.db.max_expression_depth,
-        enum_types=self.db.enums,
-        alias_types=self.db.alias_types,
-      ) {
-      Ok(stmt) => stmt
-      Err(error) => raise error
-    }
-  })
+  self.run_in_context(false, () => self.db.parse_scoped_statement(sql))
+}
+
+///|
+fn Database::parse_scoped_statement(
+  self : Database,
+  sql : String,
+) -> Statement raise EngineError {
+  let expanded = expand_macro_calls(self, sql)
+  match
+    parse_sql_with(
+      expanded,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+      enum_types=self.enums,
+      alias_types=self.alias_types,
+    ) {
+    Ok(stmt) => stmt
+    Err(error) => raise error
+  }
 }
 
 ///|

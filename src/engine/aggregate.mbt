@@ -1,6 +1,6 @@
 ///|
 /// Whether an expression contains an aggregate call.
-pub fn contains_aggregate(expr : Expr) -> Bool {
+fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
     // A scalar subquery is a separate scope, and it has already been folded into a literal by
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
@@ -1612,6 +1612,35 @@ fn eval_aggregate(
           }
         _ => ()
       }
+      if column.logical_type == HugeInt {
+        let hugeint_min = integer_min_value(LogicalType::HugeInt)
+        let hugeint_max = integer_max_value(LogicalType::HugeInt)
+        let mut sum = @big.BigInt::from_int64(0L)
+        let mut count = 0L
+        for i = 0; i < rows.length(); i = i + 1 {
+          if (i & 2047) == 0 {
+            check_active_cancel()
+          }
+          match column.value_at(rows[i]) {
+            HugeInt(v) => {
+              sum = sum.add(v)
+              if sum.compare(hugeint_min) < 0 || sum.compare(hugeint_max) > 0 {
+                raise EngineError::InvalidInput(
+                  message="HUGEINT out of range in AVG",
+                )
+              }
+              count = count + 1L
+            }
+            Null => ()
+            _ => ()
+          }
+        }
+        return if count == 0L {
+          Scalar::Null
+        } else {
+          Scalar::Double(sum.to_double() / count.to_double())
+        }
+      }
       let mut total = 0.0
       let mut count = 0
       for i = 0; i < rows.length(); i = i + 1 {
@@ -2810,7 +2839,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
 ///
 /// Without GROUP BY there is one implicit group, which on empty input still yields exactly
 /// one row: `SELECT count(*)` over nothing is 0 and `SELECT sum(x)` over nothing is NULL.
-pub fn execute_aggregate(
+fn execute_aggregate(
   rel : Relation,
   items : Array[SelectItem],
   group_by : Array[Expr],

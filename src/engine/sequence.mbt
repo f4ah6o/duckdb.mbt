@@ -4,7 +4,7 @@
 /// The counter lives on this object, and the object lives in the database catalog. A resolved
 /// `nextval` carries the object, not a copy of its value, so advancing it is what the next
 /// statement observes. That is the difference between real sequence state and a plausible number.
-pub(all) struct Sequence {
+priv struct Sequence {
   name : String
   /// `TEMP`/`TEMPORARY`: the sequence lives in the connection's own temp scope.
   temp : Bool
@@ -27,7 +27,7 @@ pub(all) struct Sequence {
 ///
 /// Overflow is refused rather than wrapped: a wrapped value would be a plausible number that
 /// silently went backwards.
-pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
+fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
   if !self.started {
     // DuckDB pre-checks `start + increment` against MAXVALUE, so a sequence started AT the BIGINT
     // maximum reports exhaustion on its first `nextval` instead of answering it. Reproduced here
@@ -56,7 +56,7 @@ pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
 
 ///|
 /// The last value `nextval` produced, without advancing.
-pub fn Sequence::current(self : Sequence) -> Int64 raise EngineError {
+fn Sequence::current(self : Sequence) -> Int64 raise EngineError {
   if !self.started {
     raise EngineError::Catalog(
       message="currval of sequence '" +
@@ -81,7 +81,7 @@ fn find_sequence_layer(db : Database, name : String, temp : Bool) -> Sequence? {
 
 ///|
 /// Case-insensitive sequence lookup in the catalog (TEMP shadows persistent).
-pub fn Database::find_sequence(self : Database, name : String) -> Sequence? {
+fn Database::find_sequence(self : Database, name : String) -> Sequence? {
   match find_sequence_layer(self, name, true) {
     Some(seq) => Some(seq)
     None => find_sequence_layer(self, name, false)

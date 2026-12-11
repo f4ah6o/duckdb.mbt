@@ -1,6 +1,6 @@
 ///|
 /// Where a plan reads its rows from.
-pub(all) enum PlanSource {
+priv enum PlanSource {
   /// A table, read lazily in whatever quantity the plan needs.
   SourceTable(Table)
   /// An already-materialised relation: `VALUES`, or `SELECT` without `FROM`.
@@ -18,7 +18,7 @@ pub(all) enum PlanSource {
 /// A table scan also carries the hidden row identity column, at the END, because that is where
 /// execution reads it from. It is not a column of the table and no star expansion reports it;
 /// `is_hidden_column` is what every consumer uses to tell the difference.
-pub fn PlanSource::names(self : PlanSource) -> Array[String] {
+fn PlanSource::names(self : PlanSource) -> Array[String] {
   match self {
     SourceTable(table) => table.columns + [hidden_rowid_column]
     SourceRelation(relation) => relation.names
@@ -29,7 +29,7 @@ pub fn PlanSource::names(self : PlanSource) -> Array[String] {
 
 ///|
 /// Column types of a source, without reading any rows.
-pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
+fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
   match self {
     SourceTable(table) => table.types + [BigInt]
     SourceRelation(relation) => relation.types
@@ -39,23 +39,8 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
 }
 
 ///|
-/// How many columns a scan displays: the visible ones.
-///
-/// Used by `describe` only. A plan's shape is about the query's columns, and the hidden row
-/// identity is not one of them, so it must not make every table scan look one column wider.
-fn PlanSource::display_width(self : PlanSource) -> Int32 {
-  match self {
-    SourceTable(table) => table.columns.length()
-    SourceRelation(relation) => relation.names.length()
-    SourceRange(_) => 1
-    SourceExternal(ext, pushdown) =>
-      projected_external_names(ext, pushdown).length()
-  }
-}
-
-///|
 /// Row count of a source, without materialising it.
-pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
+fn PlanSource::row_count(self : PlanSource) -> Int32 {
   match self {
     SourceTable(table) => table.row_count()
     SourceRelation(relation) => relation.row_count
@@ -75,7 +60,7 @@ pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
 ///
 /// The plan carries `BoundExpr`, not `Expr`: names are resolved and types are decided when the
 /// plan is built, so execution cannot discover a binder error halfway through a scan.
-pub(all) enum LogicalPlan {
+priv enum LogicalPlan {
   /// The input: either a table to read or an already-materialised relation (`VALUES`).
   ///
   /// A table is carried, not materialised. Transposing every row into columns before the plan
@@ -127,86 +112,23 @@ pub(all) enum LogicalPlan {
   /// same width. Types are unified by `unify_setop_type`, which refuses a pair it cannot bring
   /// to one type instead of inventing a coercion.
   PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
+  /// Join two input plans (`ON`, `USING`, `NATURAL`, `CROSS`, or `POSITIONAL`).
+  PJoin(LogicalPlan, LogicalPlan, PlanJoinSpec)
 }
 
 ///|
 /// One projected column: the bound expression and its output name.
-pub(all) struct PlanItem {
+priv struct PlanItem {
   bound : BoundExpr
   name : String
 }
 
 ///|
 /// One sort key, bound.
-pub(all) struct PlanSortKey {
+priv struct PlanSortKey {
   bound : BoundExpr
   descending : Bool
   nulls_first : Bool
-}
-
-///|
-/// A compact rendering of the plan, outermost first.
-///
-/// Exists so tests can assert the *shape* of a query rather than only its rows: a plan that
-/// silently lost a filter would still return plausible rows for many inputs.
-pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
-  match self {
-    PScan(SourceExternal(ext, pushdown)) =>
-      describe_external_scan(ext, pushdown)
-    PScan(source) =>
-      "Scan(" +
-      source.row_count().to_string() +
-      " rows, " +
-      source.display_width().to_string() +
-      " cols)"
-    PFilter(input, _) => "Filter(" + input.describe() + ")"
-    PProject(input, items) =>
-      "Project(" + items.length().to_string() + ", " + input.describe() + ")"
-    PUnnest(input, items) =>
-      "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
-    PDistinct(input) => "Distinct(" + input.describe() + ")"
-    PAggregate(input, items, groups) =>
-      "Aggregate(" +
-      items.length().to_string() +
-      " items, " +
-      groups.length().to_string() +
-      " groups, " +
-      input.describe() +
-      ")"
-    PWindow(input, specs) =>
-      "Window(" + specs.length().to_string() + ", " + input.describe() + ")"
-    PSort(input, keys) =>
-      "Sort(" + keys.length().to_string() + ", " + input.describe() + ")"
-    PLimit(input, limit, offset) =>
-      "Limit(" +
-      limit.to_string() +
-      ", " +
-      offset.to_string() +
-      ", " +
-      input.describe() +
-      ")"
-    PLimitPercent(input, percent, offset) =>
-      "LimitPercent(" +
-      percent.to_string() +
-      ", " +
-      offset.to_string() +
-      ", " +
-      input.describe() +
-      ")"
-    PSetOp(left, right, kind) =>
-      (match kind {
-        Union => "Union("
-        UnionAll => "UnionAll("
-        Intersect => "Intersect("
-        Except => "Except("
-        IntersectAll => "IntersectAll("
-        ExceptAll => "ExceptAll("
-      }) +
-      left.describe() +
-      ", " +
-      right.describe() +
-      ")"
-  }
 }
 
 ///|
@@ -675,7 +597,7 @@ fn order_by_keys_without_non_integer_literals(
 
 ///|
 /// Bind a SELECT into a logical plan. Nothing executes here.
-pub fn plan_select(
+fn plan_select(
   db : Database,
   stmt : SelectStmt,
 ) -> LogicalPlan raise EngineError {
@@ -811,22 +733,22 @@ fn plan_resolved_select(
             // sorting the input before deduplicating would order by a DIFFERENT row's value.
             // That shape is refused by name. A key that binds to neither scope is still a
             // binder error: DuckDB rejects it too, so it must not become an UNSUPPORTED.
-            if body.distinct {
-              for key in order_by {
-                match key.expr {
-                  // A positional key is an output position; out of range is a rejection, not
-                  // an unimplemented feature.
-                  Literal(value=Scalar::Int(position), ..) => {
-                    let index = position.to_int() - 1
-                    if index < 0 || index >= projected_schema.types.length() {
-                      raise EngineError::Binder(
-                        message="ORDER BY position is out of range",
-                      )
-                    }
+            for key in order_by {
+              match key.expr {
+                // A positional key is an output position; out of range is a rejection, not
+                // an unimplemented feature, and must never fall back to source_schema.
+                Literal(value=Scalar::Int(position), ..) => {
+                  let index = position.to_int() - 1
+                  if index < 0 || index >= projected_schema.types.length() {
+                    raise EngineError::Binder(
+                      message="ORDER BY position is out of range",
+                    )
                   }
-                  _ => ()
                 }
+                _ => ()
               }
+            }
+            if body.distinct {
               if bind_sort_keys(body.source_schema, order_by) is Some(_) {
                 raise EngineError::NotSupported(
                   feature="SELECT DISTINCT with ORDER BY on a column it does not project",
@@ -1082,30 +1004,69 @@ fn collated_column_mention(
 
 ///|
 /// The plan for one SELECT body: FROM, WHERE, then projection or aggregation.
+fn build_from_plan(
+  db : Database,
+  from : FromSource?,
+) -> (LogicalPlan, Schema) raise EngineError {
+  match from {
+    Some(JoinRef(base~, clauses~)) => {
+      let (init_plan, init_schema) = build_from_plan(db, Some(base))
+      let mut plan = init_plan
+      let mut schema = init_schema
+      for clause in clauses {
+        let (right_plan, right_schema) = build_from_plan(db, Some(clause.right))
+        let (spec, joined_schema) = plan_join_step(
+          clause.kind,
+          clause.natural,
+          clause.using_columns,
+          clause.condition,
+          schema,
+          right_schema,
+        )
+        plan = PJoin(plan, right_plan, spec)
+        schema = joined_schema
+      }
+      (plan, schema)
+    }
+    _ => {
+      let (source, origins) = build_plan_source(db, from)
+      // Only a base table has declared collations; a VALUES/range/view/function source has
+      // none, and a join drops the per-table markers (the joined schema carries no collation
+      // channel), which is the pre-join behaviour this engine already had.
+      let collations : Array[String?]? = match source {
+        SourceTable(table) => {
+          let declared = table.collations.copy()
+          while declared.length() < source.names().length() {
+            declared.push((None : String?))
+          }
+          Some(declared)
+        }
+        _ => None
+      }
+      (
+        PScan(source),
+        schema_with_origins(
+          source.names(),
+          source.types(),
+          origins,
+          collations=collations,
+        ),
+      )
+    }
+  }
+}
+
+///|
+/// The plan for one SELECT body: FROM, WHERE, then projection or aggregation.
 fn plan_select_body(
   db : Database,
   stmt : SelectStmt,
 ) -> SelectBody raise EngineError {
-  let (source, origins) = build_plan_source(db, stmt.from)
+  let (base_plan, source_schema) = build_from_plan(db, stmt.from)
   // A table's column collations travel with the source schema, so a reference to a collated
   // column binds to the marker its consumers apply or refuse. The scan's hidden identity column
   // has no collation of its own.
-  let source_collations : Array[String?]? = match source {
-    SourceTable(table) => {
-      let collations : Array[String?] = table.collations.copy()
-      while collations.length() < source.names().length() {
-        collations.push((None : String?))
-      }
-      Some(collations)
-    }
-    _ => None
-  }
-  let source_schema : Schema = schema_with_origins(
-    source.names(),
-    source.types(),
-    origins,
-    collations=source_collations,
-  )
+  let source_collations : Array[String?]? = source_schema.collations
   // A collated column inside an AGGREGATE stage binds against the input column LIST, which
   // carries no collation (only the base-table scope does), so `count(DISTINCT s)` would
   // deduplicate the raw text (2 where DuckDB answers 1) and MIN/MAX would order it the same way.
@@ -1217,16 +1178,6 @@ fn plan_select_body(
     }
     None => stmt
   }
-  let filtered = match stmt.where_ {
-    Some(predicate) => {
-      let bound = coerce_to_boolean(
-        bind_expr(source_schema, predicate),
-        "WHERE condition",
-      )
-      PFilter(PScan(source), bound)
-    }
-    None => PScan(source)
-  }
   // Window calls are lifted out of the select list BEFORE anything else looks at it: the
   // projection that remains refers to a placeholder column, and the window operator below
   // computes it. This is why the rest of this function works on `items` rather than
@@ -1258,7 +1209,25 @@ fn plan_select_body(
   // Select-list aliases are expanded BEFORE the windows are lifted: a later item, and a
   // window's own ORDER BY, may name an earlier alias, and that name is only meaningful while
   // the expression is still an expression rather than a placeholder column.
-  let aliased_items = resolve_select_aliases(expanded_items)
+  let aliased_items = resolve_select_aliases(
+    expanded_items,
+    source_schema.names,
+  )
+  let filtered = match stmt.where_ {
+    Some(predicate) => {
+      let resolved_pred = resolve_where_aliases(
+        predicate,
+        aliased_items,
+        source_schema.names,
+      )
+      let bound = coerce_to_boolean(
+        bind_expr(source_schema, resolved_pred),
+        "WHERE condition",
+      )
+      PFilter(base_plan, bound)
+    }
+    None => base_plan
+  }
   let items = lift_windows(aliased_items, window_calls)
   // `UNNEST(<struct>)` expands COLUMNS, not rows, so it becomes one ordinary field-read item
   // per leaf before any later stage looks at the list. Every consumer below then sees only the
@@ -1970,7 +1939,7 @@ fn projection_index_in_items(items : Array[SelectItem], expr : Expr) -> Int32? {
 
 ///|
 /// The column names a plan node produces, known without executing it.
-pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError {
+fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError {
   match plan {
     PScan(source) => source.names()
     PFilter(input, _) => plan_output_names(input)
@@ -2013,12 +1982,13 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
     // The combined output is named by the LEFT branch, as DuckDB does. The right branch's
     // names still resolve in ORDER BY; `bind_set_op_sort_keys` carries them separately.
     PSetOp(left, _, _) => plan_output_names(left)
+    PJoin(_, _, spec) => spec.output_names
   }
 }
 
 ///|
 /// The column types a plan node produces, decided at planning time.
-pub fn plan_output_types(
+fn plan_output_types(
   plan : LogicalPlan,
 ) -> Array[LogicalType] raise EngineError {
   match plan {
@@ -2068,6 +2038,7 @@ pub fn plan_output_types(
       }
       types
     }
+    PJoin(_, _, spec) => spec.output_types
   }
 }
 
@@ -2083,7 +2054,7 @@ pub fn plan_output_types(
 /// Kept as the entry point tests and callers use, but it no longer interprets the logical
 /// tree directly: lowering is where an optimizer will later rewrite the plan, and keeping one
 /// path means there is no second implementation to drift.
-pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
+fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
   check_active_cancel()
   execute_physical(compile_physical(plan))
 }
@@ -2150,18 +2121,24 @@ fn bind_sort_keys(
 /// `value_at` builds a `Scalar` per row for a boolean that is already a bit in a
 /// `FixedArray[Bool]`. That is the same boxing this work removed from the evaluator, one step
 /// later, and it was most of what remained of the filter's cost.
-fn keep_true_rows(mask : Column) -> Array[Int32] {
+fn keep_true_rows(mask : Column) -> Array[Int32] raise EngineError {
   let keep : Array[Int32] = []
   match mask.kind {
     Flat(ColumnData::Bool(values)) =>
       for i = 0; i < mask.row_count(); i = i + 1 {
         // NULL is not TRUE: only an exactly-true row survives WHERE.
+        if i % cancel_check_interval == 0 {
+          check_active_cancel()
+        }
         if mask.validity.is_valid(mask.offset + i) && values[mask.offset + i] {
           keep.push(i)
         }
       }
     _ =>
       for i = 0; i < mask.row_count(); i = i + 1 {
+        if i % cancel_check_interval == 0 {
+          check_active_cancel()
+        }
         match mask.value_at(i) {
           Bool(true) => keep.push(i)
           _ => ()
@@ -2176,7 +2153,7 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
 ///
 /// A table stays a table: only its name and schema are consulted here, so no rows are read until
 /// an operator asks for them. `VALUES` is not stored anywhere, so it is materialised as before.
-pub fn build_plan_source(
+fn build_plan_source(
   db : Database,
   from : FromSource?,
 ) -> (PlanSource, Array[String]) raise EngineError {
@@ -2589,7 +2566,7 @@ fn apply_view_column_names(
 ///
 /// This is what makes a LIMIT cheap: only the rows the caller asked for are transposed, instead
 /// of every row of the table.
-pub fn materialise_source(
+fn materialise_source(
   source : PlanSource,
   limit : Int32,
 ) -> Relation raise EngineError {
@@ -3098,8 +3075,20 @@ fn substitute_select_aliases(
 /// An item may not reference its own alias when that name is already an earlier alias --
 /// DuckDB rejects "SELECT 1 AS a, a + 1 AS a" -- but "SELECT a + 1 AS a FROM t" still reads
 /// the input column, because no earlier alias shadows it.
+fn has_visible_source_name(source_names : Array[String], name : String) -> Bool {
+  let target = name.to_lower()
+  for col in source_names {
+    if !is_hidden_column(col) && col.to_lower() == target {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn resolve_select_aliases(
   items : Array[SelectItem],
+  source_names : Array[String],
 ) -> Array[SelectItem] raise EngineError {
   let aliases : Array[(String, Expr)] = []
   let resolved : Array[SelectItem] = []
@@ -3109,7 +3098,8 @@ fn resolve_select_aliases(
       Item(expr~, as_name~) => {
         match as_name {
           Some(own_name) =>
-            if aliases
+            if !has_visible_source_name(source_names, own_name) &&
+              aliases
               .iter()
               .any(fn(entry) {
                 let (alias_name, _) = entry
@@ -3127,13 +3117,83 @@ fn resolve_select_aliases(
         let rewritten = substitute_select_aliases(expr, aliases)
         resolved.push(Item(expr=rewritten, as_name~))
         match as_name {
-          Some(own_name) => aliases.push((own_name, rewritten))
+          Some(own_name) =>
+            if !has_visible_source_name(source_names, own_name) {
+              aliases.push((own_name, rewritten))
+            }
           None => ()
         }
       }
     }
   }
   resolved
+}
+
+///|
+/// Whether an AST expression contains a volatile sequence call (`nextval` / `currval`).
+fn expr_has_sequence(expr : Expr) -> Bool {
+  match expr {
+    SequenceCall(..) => true
+    Call(name~, args~, named~) => {
+      let lower = name.to_lower()
+      if lower == "nextval" || lower == "currval" {
+        return true
+      }
+      args.iter().any(expr_has_sequence) ||
+      named.iter().any(fn(entry) { expr_has_sequence(entry.1) })
+    }
+    Unary(operand~, ..) => expr_has_sequence(operand)
+    Binary(left~, right~, ..) =>
+      expr_has_sequence(left) || expr_has_sequence(right)
+    Cast(expr~, ..)
+    | TryCast(expr~, ..)
+    | IsNull(expr~, ..)
+    | FieldAccess(expr~, ..)
+    | ExportState(expr~) => expr_has_sequence(expr)
+    IsDistinct(expr~, other~, ..) =>
+      expr_has_sequence(expr) || expr_has_sequence(other)
+    Case(conditions~, results~, else_~) =>
+      conditions.iter().any(expr_has_sequence) ||
+      results.iter().any(expr_has_sequence) ||
+      (match else_ {
+        Some(e) => expr_has_sequence(e)
+        None => false
+      })
+    ListLiteral(elements~) => elements.iter().any(expr_has_sequence)
+    StructLiteral(fields~) =>
+      fields.iter().any(fn(field) { expr_has_sequence(field.1) })
+    Lambda(body~, ..) => expr_has_sequence(body)
+    Unnest(operand~, ..) => expr_has_sequence(operand)
+    _ => false
+  }
+}
+
+///|
+/// Resolve select-list aliases referenced in WHERE when no FROM column has the same name.
+fn resolve_where_aliases(
+  predicate : Expr,
+  items : Array[SelectItem],
+  source_names : Array[String],
+) -> Expr {
+  let aliases : Array[(String, Expr)] = []
+  for item in items {
+    match item {
+      Item(expr~, as_name=Some(name)) =>
+        if !has_visible_source_name(source_names, name) &&
+          !contains_aggregate(expr) &&
+          !contains_window(expr) &&
+          !contains_unnest(expr) &&
+          !expr_has_sequence(expr) {
+          aliases.push((name, expr))
+        }
+      _ => ()
+    }
+  }
+  if aliases.length() == 0 {
+    predicate
+  } else {
+    substitute_select_aliases(predicate, aliases)
+  }
 }
 
 ///|

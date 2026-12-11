@@ -5,7 +5,7 @@
 /// is what the planner carries to the operator once names are resolved. Lifting happens before
 /// anything is bound, so the select list that remains refers to a placeholder column and binds
 /// like any other projection.
-pub(all) struct WindowCall {
+priv struct WindowCall {
   func : WindowFunc
   arg : Expr?
   /// `regr_count(x, y)`'s SECOND argument, when written. It is evaluated per input row as the
@@ -32,7 +32,7 @@ pub(all) struct WindowCall {
 /// The clauses stay SEPARATE FIELDS -- partition, ordering, frame, filter -- because each has
 /// its own rule and its own refusal. Collapsing them into one "spec" blob during binding is how
 /// a frame ends up being applied to the wrong rows without anything to point at.
-pub(all) struct WindowSpec {
+priv struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
   /// The bound form of `WindowCall::extra`: the second value of a two-argument aggregate
