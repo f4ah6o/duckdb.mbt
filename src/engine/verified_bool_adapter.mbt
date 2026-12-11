@@ -197,12 +197,24 @@ let filter_route_hook : Ref[((Bool) -> Unit)?] = { val: None, }
 
 ///|
 priv enum PreparedFilter {
+  Arithmetic(CheckedArithmetic, VCmpOp, Int32, Bool)
   Verified(VBoolExpr, Array[Int32], Array[Int32])
   Fallback(BoundExpr)
 }
 
 ///|
-fn prepare_filter(predicate : BoundExpr) -> PreparedFilter raise EngineError {
+fn prepare_filter(
+  predicate : BoundExpr,
+  arithmetic~ : Bool = false,
+) -> PreparedFilter raise EngineError {
+  if arithmetic {
+    if varith_filter(predicate) is Some(filter) {
+      return filter
+    }
+    if arith_route_hook.val is Some(record) {
+      record(true, false)
+    }
+  }
   let slots = []
   let int_slots = []
   match vbool_lower(predicate, slots, int_slots) {
@@ -218,7 +230,7 @@ fn filter_rows(
   rel : Relation,
   predicate : BoundExpr,
 ) -> Array[Int32] raise EngineError {
-  prepare_filter(predicate).select(rel)
+  prepare_filter(predicate, arithmetic=true).select(rel)
 }
 
 ///|
@@ -229,6 +241,21 @@ fn PreparedFilter::select(
 ) -> Array[Int32] raise EngineError {
   check_active_cancel()
   match self {
+    Arithmetic(arith, cmp, literal, reversed) => {
+      let batch = vbool_batch(rel, [], arith.slots)
+      if arith_route_hook.val is Some(record) {
+        record(true, true)
+      }
+      let rows = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        let value = arith.value(batch, i)
+        let verdict = varith_cmp(cmp, reversed, value, literal)
+        if verdict is VT {
+          rows.push(i)
+        }
+      }
+      rows
+    }
     Verified(expr, slots, int_slots) => {
       let batch = vbool_batch(rel, slots, int_slots)
       if filter_route_hook.val is Some(record) {

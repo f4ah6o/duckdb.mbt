@@ -40,7 +40,9 @@ test "vbool SQL observes verified and whole-expression fallback routes" {
     (predicate, expected, verified) in [
       ("a OR (b AND NOT a)", "0 ; 1", true),
       ("a OR id = 1", "0 ; 1", true),
-      ("id + 1 = 2", "1", false),
+      // A single arithmetic comparison now has its own checked route. Nesting
+      // two additions still requires whole-expression fallback.
+      ("(id + 1) + 1 = 3", "1", false),
       ("a IS NULL", "2", false),
       // Singleton IN can become equality upstream; keep the resulting
       // comparison outside the INTEGER-only subset for this fallback case.

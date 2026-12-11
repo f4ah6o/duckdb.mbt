@@ -31,6 +31,8 @@ SELECT id FROM t WHERE a OR (b AND a) ORDER BY id;
 
 CI の各検査は独立に読む。Lean が通っても oracle のバージョン不一致や本番で対象経路を通らないケースを合格に数えない。固定版が利用できないときに旧バージョンの出力で代用しない。
 
+overflow を起こし得る算術は v2 の三値 IR には含めない。[INTEGER 算術の台帳](INTEGER-ARITH-GUARANTEE.md)は、評価対象行を決める処理とその行での演算を区別して扱う。
+
 ## 実装箇所と再現
 
 - [本番の降格・ビュー・行選択](../src/engine/verified_bool_adapter.mbt) → [生成された評価器](../src/engine/bool_where_generated.mbt)。参照実行、物理実行（bounded と COUNT の対象経路を含む）、ストリームから呼び出す。未知の式は従来の評価器を使う。現在の列種別は `Flat` のみで、他のエンコーディングを追加するときはビュー構築を見直す。

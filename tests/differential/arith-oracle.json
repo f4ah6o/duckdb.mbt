@@ -1,0 +1,3375 @@
+{
+  "version": "v2.0.1",
+  "seed": 2702376963,
+  "setup": [
+    "CREATE TABLE ar_small(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_small VALUES (0,false,7,2),(1,true,null,2),(2,NULL,7,null),(3,NULL,null,null),(4,true,-60,-92),(5,true,-12,-69),(6,true,6,-50),(7,true,-67,60),(8,true,77,-96),(9,true,-95,21),(10,true,33,38),(11,true,-55,81),(12,true,-95,46),(13,true,-78,13),(14,true,-8,83),(15,true,40,69),(16,true,72,-69),(17,true,-43,-72),(18,true,-62,-29),(19,true,-32,-25)",
+    "CREATE TABLE ar_add0(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_add0 VALUES (0,false,2147483647,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_add1(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_add1 VALUES (0,false,-2147483648,-1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_add2(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_add2 VALUES (0,false,2147483646,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_add3(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_add3 VALUES (0,false,-2147483647,-1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_sub0(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_sub0 VALUES (0,false,-2147483648,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_sub1(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_sub1 VALUES (0,false,2147483647,-1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_sub2(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_sub2 VALUES (0,false,2147483646,-1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_sub3(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_sub3 VALUES (0,false,-2147483647,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul0(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul0 VALUES (0,false,46341,46341),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul1(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul1 VALUES (0,false,-2147483648,2),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul2(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul2 VALUES (0,false,2147483647,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul3(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul3 VALUES (0,false,-2147483648,1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul4(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul4 VALUES (0,false,-2147483648,-1),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)",
+    "CREATE TABLE ar_mul5(id INTEGER, g BOOLEAN, a INTEGER, b INTEGER)",
+    "INSERT INTO ar_mul5 VALUES (0,false,46340,46340),(1,true,7,2),(2,NULL,null,2),(3,NULL,7,null)"
+  ],
+  "fixtures": [
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) + 2147483647",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 + CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) + CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 + 1",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + b FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE g AND (a + b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 AND g FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND g ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE g OR (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 OR g FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR g ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (NOT g) AND (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 AND (NOT g) FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (NOT g) OR (a + b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 OR (NOT g) FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE TRUE AND (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 AND TRUE FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND TRUE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE TRUE OR (a + b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 OR TRUE FROM ar_add0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR TRUE ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE FALSE AND (a + b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 AND FALSE FROM ar_add0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND FALSE ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE FALSE OR (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 OR FALSE FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR FALSE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL AND (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE NULL AND (a + b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 AND NULL FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 AND NULL ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL OR (a + b) > 0 FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE NULL OR (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a + b) > 0 OR NULL FROM ar_add0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_add0 WHERE (a + b) > 0 OR NULL ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (2147483647 + 1)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483648 AS INTEGER) + CAST(-1 AS INTEGER)",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (-2147483648 + -1)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + b FROM ar_add1 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (-2147483648 + -1)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_add1 WHERE (a + b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in addition of INT32 (-2147483648 + -1)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483646 + 1",
+      "rows": [
+        "2147483647"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + b FROM ar_add2 ORDER BY id",
+      "rows": [
+        "0|2147483647",
+        "1|9",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_add2 WHERE (a + b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483647 AS INTEGER) + CAST(-1 AS INTEGER)",
+      "rows": [
+        "-2147483648"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + b FROM ar_add3 ORDER BY id",
+      "rows": [
+        "0|-2147483648",
+        "1|9",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_add3 WHERE (a + b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|9",
+        "1|NULL",
+        "2|NULL",
+        "3|NULL",
+        "4|-152",
+        "5|-81",
+        "6|-44",
+        "7|-7",
+        "8|-19",
+        "9|-74",
+        "10|71",
+        "11|26",
+        "12|-49",
+        "13|-65",
+        "14|75",
+        "15|109",
+        "16|3",
+        "17|-115",
+        "18|-91",
+        "19|-57"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a + b) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a + b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "12",
+        "13",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a + b) ORDER BY id",
+      "rows": [
+        "0",
+        "10",
+        "11",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "12",
+        "13",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a + b) ORDER BY id",
+      "rows": [
+        "0",
+        "10",
+        "11",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "10",
+        "11",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a + b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "12",
+        "13",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "10",
+        "11",
+        "14",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a + b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "12",
+        "13",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a + 2 FROM ar_small ORDER BY id",
+      "rows": [
+        "0|9",
+        "1|NULL",
+        "2|9",
+        "3|NULL",
+        "4|-58",
+        "5|-10",
+        "6|8",
+        "7|-65",
+        "8|79",
+        "9|-93",
+        "10|35",
+        "11|-53",
+        "12|-93",
+        "13|-76",
+        "14|-6",
+        "15|42",
+        "16|74",
+        "17|-41",
+        "18|-60",
+        "19|-30"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a + 2) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a + 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a + 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a + 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a + 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a + 2) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a + 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, 2 + b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|4",
+        "1|4",
+        "2|NULL",
+        "3|NULL",
+        "4|-90",
+        "5|-67",
+        "6|-48",
+        "7|62",
+        "8|-94",
+        "9|23",
+        "10|40",
+        "11|83",
+        "12|48",
+        "13|15",
+        "14|85",
+        "15|71",
+        "16|-67",
+        "17|-70",
+        "18|-27",
+        "19|-23"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (2 + b) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (2 + b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (2 + b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (2 + b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (2 + b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 + b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (2 + b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) - 2147483647",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 - CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) - CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483648 AS INTEGER) - 1",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - b FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE g AND (a - b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 AND g FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND g ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE g OR (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 OR g FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR g ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (NOT g) AND (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 AND (NOT g) FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (NOT g) OR (a - b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 OR (NOT g) FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE TRUE AND (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 AND TRUE FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND TRUE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE TRUE OR (a - b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 OR TRUE FROM ar_sub0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR TRUE ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE FALSE AND (a - b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 AND FALSE FROM ar_sub0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND FALSE ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE FALSE OR (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 OR FALSE FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR FALSE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL AND (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE NULL AND (a - b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 AND NULL FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 AND NULL ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL OR (a - b) > 0 FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE NULL OR (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a - b) > 0 OR NULL FROM ar_sub0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_sub0 WHERE (a - b) > 0 OR NULL ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (-2147483648 - 1)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 - CAST(-1 AS INTEGER)",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (2147483647 - -1)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - b FROM ar_sub1 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (2147483647 - -1)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_sub1 WHERE (a - b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in subtraction of INT32 (2147483647 - -1)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483646 - CAST(-1 AS INTEGER)",
+      "rows": [
+        "2147483647"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - b FROM ar_sub2 ORDER BY id",
+      "rows": [
+        "0|2147483647",
+        "1|5",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_sub2 WHERE (a - b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483647 AS INTEGER) - 1",
+      "rows": [
+        "-2147483648"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - b FROM ar_sub3 ORDER BY id",
+      "rows": [
+        "0|-2147483648",
+        "1|5",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_sub3 WHERE (a - b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|5",
+        "1|NULL",
+        "2|NULL",
+        "3|NULL",
+        "4|32",
+        "5|57",
+        "6|56",
+        "7|-127",
+        "8|173",
+        "9|-116",
+        "10|-5",
+        "11|-136",
+        "12|-141",
+        "13|-91",
+        "14|-91",
+        "15|-29",
+        "16|141",
+        "17|29",
+        "18|-33",
+        "19|-7"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a - b) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a - b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) < 0 ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a - b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) <= 0 ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a - b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a - b) ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a - b) ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a - 2 FROM ar_small ORDER BY id",
+      "rows": [
+        "0|5",
+        "1|NULL",
+        "2|5",
+        "3|NULL",
+        "4|-62",
+        "5|-14",
+        "6|4",
+        "7|-69",
+        "8|75",
+        "9|-97",
+        "10|31",
+        "11|-57",
+        "12|-97",
+        "13|-80",
+        "14|-10",
+        "15|38",
+        "16|70",
+        "17|-45",
+        "18|-64",
+        "19|-34"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a - 2) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a - 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a - 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a - 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a - 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a - 2) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a - 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, 2 - b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|0",
+        "1|0",
+        "2|NULL",
+        "3|NULL",
+        "4|94",
+        "5|71",
+        "6|52",
+        "7|-58",
+        "8|98",
+        "9|-19",
+        "10|-36",
+        "11|-79",
+        "12|-44",
+        "13|-11",
+        "14|-81",
+        "15|-67",
+        "16|71",
+        "17|74",
+        "18|31",
+        "19|27"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) = 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (2 - b) ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) <> 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (2 - b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) < 0 ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (2 - b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) <= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (2 - b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) > 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (2 - b) ORDER BY id",
+      "rows": [
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 - b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (2 - b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) * 2147483647",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 * CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(NULL AS INTEGER) * CAST(NULL AS INTEGER)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 46341 * 46341",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE g AND (a * b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 AND g FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND g ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, g OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE g OR (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 OR g FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR g ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (NOT g) AND (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 AND (NOT g) FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (NOT g) OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (NOT g) OR (a * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 OR (NOT g) FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR (NOT g) ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE TRUE AND (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 AND TRUE FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND TRUE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, TRUE OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE TRUE OR (a * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 OR TRUE FROM ar_mul0 ORDER BY id",
+      "rows": [
+        "0|true",
+        "1|true",
+        "2|true",
+        "3|true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR TRUE ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE FALSE AND (a * b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 AND FALSE FROM ar_mul0 ORDER BY id",
+      "rows": [
+        "0|false",
+        "1|false",
+        "2|false",
+        "3|false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND FALSE ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, FALSE OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE FALSE OR (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 OR FALSE FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR FALSE ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL AND (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE NULL AND (a * b) > 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 AND NULL FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 AND NULL ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, NULL OR (a * b) > 0 FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE NULL OR (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT id, (a * b) > 0 OR NULL FROM ar_mul0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT id FROM ar_mul0 WHERE (a * b) > 0 OR NULL ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (46341 * 46341)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483648 AS INTEGER) * 2",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * 2)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul1 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * 2)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul1 WHERE (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * 2)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 2147483647 * 1",
+      "rows": [
+        "2147483647"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul2 ORDER BY id",
+      "rows": [
+        "0|2147483647",
+        "1|14",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul2 WHERE (a * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483648 AS INTEGER) * 1",
+      "rows": [
+        "-2147483648"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul3 ORDER BY id",
+      "rows": [
+        "0|-2147483648",
+        "1|14",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul3 WHERE (a * b) > 0 ORDER BY id",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT CAST(-2147483648 AS INTEGER) * CAST(-1 AS INTEGER)",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * -1)!"
+      }
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul4 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * -1)!"
+      }
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul4 WHERE (a * b) > 0 ORDER BY id",
+      "error": {
+        "category": "out_of_range",
+        "message": "Out of Range Error: Overflow in multiplication of INT32 (-2147483648 * -1)!"
+      }
+    },
+    {
+      "scope": "constant",
+      "sql": "SELECT 46340 * 46340",
+      "rows": [
+        "2147395600"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_mul5 ORDER BY id",
+      "rows": [
+        "0|2147395600",
+        "1|14",
+        "2|NULL",
+        "3|NULL"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_mul5 WHERE (a * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|14",
+        "1|NULL",
+        "2|NULL",
+        "3|NULL",
+        "4|5520",
+        "5|828",
+        "6|-300",
+        "7|-4020",
+        "8|-7392",
+        "9|-1995",
+        "10|1254",
+        "11|-4455",
+        "12|-4370",
+        "13|-1014",
+        "14|-664",
+        "15|2760",
+        "16|-4968",
+        "17|3096",
+        "18|1798",
+        "19|800"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a * b) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a * b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) < 0 ORDER BY id",
+      "rows": [
+        "6",
+        "7",
+        "8",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a * b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "10",
+        "15",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) <= 0 ORDER BY id",
+      "rows": [
+        "6",
+        "7",
+        "8",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a * b) ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "10",
+        "15",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "10",
+        "15",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a * b) ORDER BY id",
+      "rows": [
+        "6",
+        "7",
+        "8",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "4",
+        "5",
+        "10",
+        "15",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a * b) ORDER BY id",
+      "rows": [
+        "6",
+        "7",
+        "8",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "16"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, a * 2 FROM ar_small ORDER BY id",
+      "rows": [
+        "0|14",
+        "1|NULL",
+        "2|14",
+        "3|NULL",
+        "4|-120",
+        "5|-24",
+        "6|12",
+        "7|-134",
+        "8|154",
+        "9|-190",
+        "10|66",
+        "11|-110",
+        "12|-190",
+        "13|-156",
+        "14|-16",
+        "15|80",
+        "16|144",
+        "17|-86",
+        "18|-124",
+        "19|-64"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (a * 2) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (a * 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (a * 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (a * 2) ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (a * 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (a * 2) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "2",
+        "6",
+        "8",
+        "10",
+        "15",
+        "16"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (a * 2) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "7",
+        "9",
+        "11",
+        "12",
+        "13",
+        "14",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "projection",
+      "sql": "SELECT id, 2 * b FROM ar_small ORDER BY id",
+      "rows": [
+        "0|4",
+        "1|4",
+        "2|NULL",
+        "3|NULL",
+        "4|-184",
+        "5|-138",
+        "6|-100",
+        "7|120",
+        "8|-192",
+        "9|42",
+        "10|76",
+        "11|162",
+        "12|92",
+        "13|26",
+        "14|166",
+        "15|138",
+        "16|-138",
+        "17|-144",
+        "18|-58",
+        "19|-50"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) = 0 ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 = (2 * b) ORDER BY id",
+      "rows": []
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) <> 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <> (2 * b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) < 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 < (2 * b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) <= 0 ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 <= (2 * b) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) > 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 > (2 * b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE (2 * b) >= 0 ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "7",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ]
+    },
+    {
+      "scope": "filter",
+      "sql": "SELECT id FROM ar_small WHERE 0 >= (2 * b) ORDER BY id",
+      "rows": [
+        "4",
+        "5",
+        "6",
+        "8",
+        "16",
+        "17",
+        "18",
+        "19"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT FALSE AND (2147483647 + 1 > 0)",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE FALSE AND (2147483647 + 1 > 0)",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) AND FALSE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND FALSE",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT FALSE OR (2147483647 + 1 > 0)",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE FALSE OR (2147483647 + 1 > 0)",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) OR FALSE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR FALSE",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT TRUE AND (2147483647 + 1 > 0)",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE TRUE AND (2147483647 + 1 > 0)",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) AND TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND TRUE",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT TRUE OR (2147483647 + 1 > 0)",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE TRUE OR (2147483647 + 1 > 0)",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) OR TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR TRUE",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT NULL AND (2147483647 + 1 > 0)",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE NULL AND (2147483647 + 1 > 0)",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) AND NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) AND NULL",
+      "rows": []
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT NULL OR (2147483647 + 1 > 0)",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE NULL OR (2147483647 + 1 > 0)",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "scope": "guarded_projection",
+      "sql": "SELECT (2147483647 + 1 > 0) OR NULL",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "scope": "guarded_filter",
+      "sql": "SELECT 1 WHERE (2147483647 + 1 > 0) OR NULL",
+      "rows": [
+        "1"
+      ]
+    }
+  ]
+}
