@@ -166,19 +166,42 @@ export function createDatabaseClass(core) {
         }
       }
       const tbl = quoteIdent(tableName);
-      this.execute(`DROP TABLE IF EXISTS ${tbl}`);
       const colDefs = cols
         .map((c) => `${quoteIdent(c)} ${inferColumnType(rows, c)}`)
         .join(", ");
-      this.execute(`CREATE TABLE ${tbl} (${colDefs})`);
 
-      const batchSize = 500;
-      for (let i = 0; i < rows.length; i += batchSize) {
-        const slice = rows.slice(i, i + batchSize);
-        const valuesSql = slice
-          .map((row) => `(${cols.map((c) => sqlLiteral(row[c])).join(", ")})`)
-          .join(", ");
-        this.execute(`INSERT INTO ${tbl} VALUES ${valuesSql}`);
+      // A caller can hold a transaction open with execute("BEGIN"). A second BEGIN aborts
+      // that transaction in this engine, so wrap the replace only when none is open.
+      const startedTx =
+        this.#handle !== null && !core.in_transaction(this.#handle);
+      if (startedTx) {
+        this.execute("BEGIN");
+      }
+
+      try {
+        this.execute(`DROP TABLE IF EXISTS ${tbl}`);
+        this.execute(`CREATE TABLE ${tbl} (${colDefs})`);
+
+        const batchSize = 500;
+        for (let i = 0; i < rows.length; i += batchSize) {
+          const slice = rows.slice(i, i + batchSize);
+          const valuesSql = slice
+            .map((row) => `(${cols.map((c) => sqlLiteral(row[c])).join(", ")})`)
+            .join(", ");
+          this.execute(`INSERT INTO ${tbl} VALUES ${valuesSql}`);
+        }
+        if (startedTx) {
+          this.execute("COMMIT");
+        }
+      } catch (err) {
+        if (startedTx) {
+          try {
+            this.execute("ROLLBACK");
+          } catch {
+            // Preserve the original failure.
+          }
+        }
+        throw err;
       }
     }
 

@@ -416,6 +416,9 @@ jobs:
         # artifacts, so it covers the real JSON envelope and the wasm-gc loader too.
         run: bash scripts/build-bindings.sh && node --test tests/bindings.test.mjs
 
+      - name: Verify benchmark table matches recorded JSON
+        run: node scripts/bench_vs_duckdb_wasm.mjs --check-readme
+
   conformance-drift:
     # Like support-matrix-drift: the dashboard is generated, so a stale CONFORMANCE.md is a
     # review failure rather than a documentation nit.

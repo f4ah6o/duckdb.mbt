@@ -582,6 +582,15 @@ pub fn Database::execute_cancellable(
 }
 
 ///|
+/// Whether the database's default connection has an open transaction.
+///
+/// A session can hold a transaction open across calls; this is how a caller avoids issuing a
+/// second BEGIN, which this engine treats as an error that aborts the open transaction.
+pub fn Database::in_transaction(self : Database) -> Bool {
+  self.default_connection().in_transaction()
+}
+
+///|
 /// Execute a statement through the reference path: the AST walked directly, no plan.
 ///
 /// Kept deliberately. A plan is only trustworthy if there is something to compare it against,

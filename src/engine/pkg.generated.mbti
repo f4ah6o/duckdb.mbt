@@ -139,6 +139,7 @@ pub fn Database::discard_table_prefix(Self, String, Int32) -> Result[Unit, Strin
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_cancellable(Self, String, CancelToken) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Database::in_transaction(Self) -> Bool
 pub fn Database::new() -> Self
 pub fn Database::open_query(Self, String, cancel? : CancelToken?) -> Result[QueryStream, EngineError]
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]

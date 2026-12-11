@@ -48,6 +48,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepack": "bash ../../scripts/build-bindings.sh --package"
+    "prepack": "bash ../../scripts/build-bindings.sh --package",
+    "postpack": "rm -f README.md LICENSE"
   }
 }

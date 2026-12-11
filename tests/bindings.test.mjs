@@ -58,6 +58,16 @@ test("values a JS number cannot hold exactly stay text", () => {
   db.close();
 });
 
+test("non-finite floats keep DuckDB's to_json spelling", () => {
+  const db = new Database();
+  const [row] = db.query(
+    "SELECT 'nan'::DOUBLE AS n, 'inf'::DOUBLE AS p, '-inf'::DOUBLE AS m, 1.000000000000000::DECIMAL(16,15) AS one",
+  );
+  assert.deepEqual([row.n, row.p, row.m], ["NaN", "Infinity", "-Infinity"]);
+  assert.equal(row.one, 1);
+  db.close();
+});
+
 test("registerCsv handles quotes, CRLF and a custom delimiter", () => {
   const db = new Database();
   db.registerCsv("people", 'name,note\r\n"Ada","a, ""b"""\r\nGrace,plain\r\n');
@@ -94,6 +104,10 @@ test("errors carry the engine category and a closed handle is rejected", () => {
   );
   db.close();
   assert.throws(() => db.query("SELECT 1"), { code: "invalid_handle" });
+  assert.throws(
+    () => db.register("t", [{ a: 1 }]),
+    { code: "invalid_handle" },
+  );
 });
 
 test("an empty register does not drop the existing table", () => {
@@ -105,6 +119,30 @@ test("an empty register does not drop the existing table", () => {
     { code: "invalid_input" },
   );
   assert.deepEqual(db.query("SELECT a FROM t"), [{ a: 1 }]);
+  db.close();
+});
+
+test("a failed register restores the previous table", () => {
+  const db = new Database();
+  db.register("t", [{ a: 1 }]);
+  assert.throws(
+    () => db.register("t", [{ a: 1 }, { a: 2n ** 70n }]),
+    { code: "conversion" },
+  );
+  assert.deepEqual(db.query("SELECT a FROM t"), [{ a: 1 }]);
+  // The rollback leaves no open transaction behind, so the next register can start its own.
+  db.register("t", [{ a: 3 }]);
+  assert.deepEqual(db.query("SELECT a FROM t"), [{ a: 3 }]);
+  db.close();
+});
+
+test("register inside an open transaction does not abort it", () => {
+  const db = new Database();
+  db.execute("BEGIN");
+  db.register("t", [{ a: 7 }]);
+  assert.deepEqual(db.query("SELECT a FROM t"), [{ a: 7 }]);
+  db.execute("ROLLBACK");
+  assert.throws(() => db.query("SELECT a FROM t"), { code: "catalog" });
   db.close();
 });
 

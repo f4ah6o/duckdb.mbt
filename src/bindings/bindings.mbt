@@ -28,6 +28,18 @@ pub fn close_db(id : Int32) -> Unit {
 }
 
 ///|
+#export_name("in_transaction")
+pub fn in_transaction(id : Int32) -> Bool {
+  if id < 0 || id >= handles.length() {
+    return false
+  }
+  match handles[id] {
+    Some(db) => db.in_transaction()
+    None => false
+  }
+}
+
+///|
 /// The JSON envelope is parsed by `JSON.parse`, so a value a JS number cannot hold exactly
 /// crosses as text instead of being silently rounded: integers beyond 2^53 and decimals
 /// beyond 15 significant digits. Everything else keeps the shape DuckDB's `to_json` uses
@@ -43,8 +55,8 @@ fn scalar_to_json(v : @engine.Scalar) -> Json {
       } else {
         Json::string(n.to_string())
       }
-    Float(f) => Json::number(f.to_double())
-    Double(d) => Json::number(d)
+    Float(f) => finite_double_json(f.to_double())
+    Double(d) => finite_double_json(d)
     String(s) => Json::string(s)
     HugeInt(n) | UHugeInt(n) | Bignum(n) => exact_integer_json(n)
     Decimal(unscaled, scale) => exact_decimal_json(unscaled, scale)
@@ -86,7 +98,7 @@ fn exact_decimal_json(unscaled : @big.BigInt, scale : Int32) -> Json {
   }
   let value = unscaled.to_double() / divisor * multiplier
   let text = @engine.Scalar::Decimal(unscaled, scale).to_duckdb_string()
-  if significant_digits(text) <= 15 {
+  if !value.is_nan() && !value.is_inf() && significant_digits(text) <= 15 {
     Json::number(value)
   } else {
     Json::string(text)
@@ -94,12 +106,47 @@ fn exact_decimal_json(unscaled : @big.BigInt, scale : Int32) -> Json {
 }
 
 ///|
-/// Count digits after the leading zeros, so `0.0001` (one significant digit) is a number
-/// and a 38-digit DECIMAL is text. The decimal renderer never writes an exponent.
+/// JSON has no NaN or Infinity literal, so a non-finite value crosses as the string DuckDB's
+/// `to_json` writes (`NaN`, `Infinity`, `-Infinity`; measured on 2.0.1 for FLOAT, DOUBLE and
+/// negative NaN). This is explicit rather than left to the JSON encoder, whose non-finite
+/// treatment is not part of the measured contract.
+fn finite_double_json(d : Double) -> Json {
+  if d.is_nan() {
+    Json::string("NaN")
+  } else if d.is_inf() {
+    if d > 0.0 {
+      Json::string("Infinity")
+    } else {
+      Json::string("-Infinity")
+    }
+  } else {
+    Json::number(d)
+  }
+}
+
+///|
+/// Count significant digits after leading zeros and excluding trailing fractional zeros,
+/// so `0.0001` and `1.000000000000000` stay numbers while a 38-digit DECIMAL crosses as text.
+/// The decimal renderer never writes an exponent.
 fn significant_digits(text : String) -> Int32 {
+  let chars = text.to_array()
+  let mut has_dot = false
+  for ch in chars {
+    if ch == '.' {
+      has_dot = true
+      break
+    }
+  }
+  let mut end = chars.length()
+  if has_dot {
+    while end > 0 && chars[end - 1] == '0' {
+      end = end - 1
+    }
+  }
   let mut count = 0
   let mut seen_nonzero = false
-  for ch in text.to_array() {
+  for i = 0; i < end; i = i + 1 {
+    let ch = chars[i]
     if ch == '-' || ch == '.' {
       continue
     }
