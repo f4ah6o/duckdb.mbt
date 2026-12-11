@@ -1284,7 +1284,12 @@ fn execute_statement(
       notify_local_sequence_write(name, temp)
       QueryOutput::empty()
     }
-    CreateMacro(name~, params~, body~, is_table~, or_replace~) => {
+    CreateMacro(temp=true, ..) =>
+      raise EngineError::NotSupported(
+        feature="CREATE TEMP MACRO",
+        detail="macros have no connection-local catalog; registering this macro would expose it to other connections",
+      )
+    CreateMacro(name~, params~, body~, is_table~, or_replace~, ..) => {
       let existing = find_macro(db, name) is Some(_)
       if existing && !or_replace {
         // Measured on 2.0.1: a second plain CREATE of the same name is a Catalog Error, and only

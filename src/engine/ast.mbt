@@ -1282,6 +1282,7 @@ priv enum Statement {
   /// parameters inside a subquery.
   CreateMacro(
     name~ : String,
+    temp~ : Bool,
     params~ : Array[String],
     body~ : String,
     /// `AS TABLE <query>`: the body is a whole query and the macro stands in FROM position.

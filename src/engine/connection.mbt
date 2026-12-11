@@ -1273,21 +1273,27 @@ fn Connection::parse_ordinary_statement(
   self : Connection,
   sql : String,
 ) -> Statement raise EngineError {
-  self.run_in_context(false, () => {
-    let expanded = expand_macro_calls(self.db, sql)
-    match
-      parse_sql_with(
-        expanded,
-        self.db.regex_match_operator_full,
-        default_order_descending=self.db.default_order_descending,
-        max_expression_depth=self.db.max_expression_depth,
-        enum_types=self.db.enums,
-        alias_types=self.db.alias_types,
-      ) {
-      Ok(stmt) => stmt
-      Err(error) => raise error
-    }
-  })
+  self.run_in_context(false, () => self.db.parse_scoped_statement(sql))
+}
+
+///|
+fn Database::parse_scoped_statement(
+  self : Database,
+  sql : String,
+) -> Statement raise EngineError {
+  let expanded = expand_macro_calls(self, sql)
+  match
+    parse_sql_with(
+      expanded,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+      enum_types=self.enums,
+      alias_types=self.alias_types,
+    ) {
+    Ok(stmt) => stmt
+    Err(error) => raise error
+  }
 }
 
 ///|

@@ -20,7 +20,8 @@ pub fn classify_sql(sql : String) -> Result[StatementKind, EngineError] {
       CreateTable(temp=true, ..)
       | CreateTableAs(temp=true, ..)
       | CreateView(temp=true, ..)
-      | CreateSequence(temp=true, ..),
+      | CreateSequence(temp=true, ..)
+      | CreateMacro(temp=true, ..),
     ) => Ok(TempDdl)
     Ok(_) => Ok(Other)
     Err(error) => Err(error)
@@ -50,25 +51,30 @@ pub fn Database::describe_plans(
   self : Database,
   sql : String,
 ) -> (String, String) {
-  match parse_sql_with(sql, false) {
-    Ok(Select(stmt)) =>
-      with_exec_context(ExecContext::from_default_connection(self), () => {
-        let logical = plan_select(self, stmt)
+  self
+  .default_connection()
+  .run_in_context(false, () => {
+    // Keep inspection errors inside the scope: they must not abort the caller's transaction.
+    let statement = self.parse_scoped_statement(sql) catch {
+      err => return ("Parse error: " + err.message(), "")
+    }
+    match statement {
+      Select(stmt) => {
+        let logical = plan_select(self, stmt) catch {
+          err => return ("Planning error: " + err.message(), "")
+        }
         let physical = optimize_physical(compile_physical(logical))
         (logical.describe(), physical.describe())
-      }) catch {
-        _ =>
-          (
-            "SelectStmt (evaluated via CTE / macro expansion path)", "Vectorized chunk pipeline (macro / recursive CTE lowered at execution)",
-          )
       }
-    Ok(CreateMacro(name~, params~, body~, ..)) =>
-      (
-        "CreateMacro(" + name + "(" + params.join(", ") + "))",
-        "Catalog::register_macro -> " + body,
-      )
-    Ok(_) => ("DDL / Session Statement", "Catalog mutation")
-    Err(err) => ("Parse error: " + err.message(), "")
+      CreateMacro(name~, params~, body~, ..) =>
+        (
+          "CreateMacro(" + name + "(" + params.join(", ") + "))",
+          "Catalog::register_macro -> " + body,
+        )
+      _ => ("DDL / Session Statement", "Catalog mutation")
+    }
+  }) catch {
+    err => ("Planning error: " + err.message(), "")
   }
 }
 

@@ -2211,9 +2211,7 @@ fn parse_create_macro(p : Parser) -> Statement {
     p.expect_keyword("replace")
     or_replace = true
   }
-  if p.at_keyword("temp") || p.at_keyword("temporary") {
-    ignore(p.bump())
-  }
+  let temp = p.eat_keyword("temp") || p.eat_keyword("temporary")
   p.expect_keyword("macro")
   let name = match p.peek().kind {
     Ident(word) => {
@@ -2258,7 +2256,7 @@ fn parse_create_macro(p : Parser) -> Statement {
   }
   let end = p.peek().offset
   let body = slice_chars(p.chars, start, end)
-  CreateMacro(name~, params~, body~, is_table~, or_replace~)
+  CreateMacro(name~, temp~, params~, body~, is_table~, or_replace~)
 }
 
 ///|

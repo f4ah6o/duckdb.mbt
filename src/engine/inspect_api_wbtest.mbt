@@ -12,6 +12,12 @@ test "classify_sql categorizes session, transaction, temp DDL, and other stateme
   assert_eq(classify_sql("CREATE TEMP TABLE t(a INTEGER)").unwrap(), TempDdl)
   assert_eq(classify_sql("CREATE TEMP VIEW v AS SELECT 1").unwrap(), TempDdl)
   assert_eq(classify_sql("CREATE TABLE t(a INTEGER)").unwrap(), Other)
+  assert_eq(classify_sql("CREATE TEMP MACRO m(x) AS x").unwrap(), TempDdl)
+  assert_eq(
+    classify_sql("CREATE OR REPLACE TEMPORARY MACRO m() AS TABLE SELECT 1").unwrap(),
+    TempDdl,
+  )
+  assert_eq(classify_sql("CREATE MACRO m(x) AS x").unwrap(), Other)
   assert_eq(classify_sql("SELECT 1").unwrap(), Other)
   assert_true(classify_sql("SELECT FROM") is Err(_))
 }
@@ -48,4 +54,21 @@ test "Database::describe_plans reports logical and physical plans without leakin
   let (err_l, err_p) = db.describe_plans("SELECT FROM")
   assert_true(err_l.has_prefix("Parse error: "))
   assert_eq(err_p, "")
+}
+
+///|
+test "describe_plans uses the transaction catalog and reports binding failures without aborting it" {
+  let db = Database::new()
+  assert_true(db.execute("BEGIN") is Ok(_))
+  let sql = "SELECT * FROM planned_temp"
+  let (error, physical) = db.describe_plans(sql)
+  assert_true(error.has_prefix("Planning error: "))
+  assert_true(error.contains("planned_temp"))
+  assert_eq(physical, "")
+  assert_true(db.execute("CREATE TEMP TABLE planned_temp(x INTEGER)") is Ok(_))
+  let (logical, physical) = db.describe_plans(sql)
+  assert_true(logical.contains("Scan("))
+  assert_true(physical.contains("Scan("))
+  assert_true(db.execute(sql) is Ok(_))
+  assert_true(db.execute("ROLLBACK") is Ok(_))
 }
