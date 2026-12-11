@@ -43,6 +43,22 @@ fn ExecContext::from_database(
 }
 
 ///|
+fn ExecContext::from_settings(
+  settings : SessionSettings,
+  cancel_token~ : CancelToken? = active_exec_context.val.cancel_token,
+  stream_token~ : CancelToken? = active_exec_context.val.stream_token,
+) -> ExecContext {
+  {
+    integer_division: settings.integer_division,
+    ieee_floating_point_ops: settings.ieee_floating_point_ops,
+    error_on_division_by_zero: settings.error_on_division_by_zero,
+    default_collation: settings.default_collation,
+    cancel_token,
+    stream_token,
+  }
+}
+
+///|
 fn ExecContext::from_default_connection(
   db : Database,
   cancel_token~ : CancelToken? = active_exec_context.val.cancel_token,
@@ -50,14 +66,7 @@ fn ExecContext::from_default_connection(
 ) -> ExecContext {
   match db.default_conn {
     Some(conn) =>
-      {
-        integer_division: conn.settings.integer_division,
-        ieee_floating_point_ops: conn.settings.ieee_floating_point_ops,
-        error_on_division_by_zero: conn.settings.error_on_division_by_zero,
-        default_collation: conn.settings.default_collation,
-        cancel_token,
-        stream_token,
-      }
+      ExecContext::from_settings(conn.settings, cancel_token~, stream_token~)
     None => ExecContext::from_database(db, cancel_token~, stream_token~)
   }
 }

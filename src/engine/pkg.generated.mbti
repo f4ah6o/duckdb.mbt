@@ -7,7 +7,11 @@ import {
 }
 
 // Values
+pub fn classify_sql(String) -> Result[StatementKind, EngineError]
+
 pub let engine_default_vector_size : Int32
+
+pub fn parse_create_table_schema(String) -> Result[(String, Array[(String, LogicalType)]), EngineError]
 
 pub let session_time_zone_name : String
 
@@ -129,6 +133,7 @@ pub fn Database::append_chunk(Self, String, Array[String], Chunk) -> Result[Int3
 pub fn Database::attach_catalog(Self, ExternalCatalog) -> Result[Unit, EngineError]
 pub fn Database::attached_catalogs(Self) -> Array[String]
 pub fn Database::connect(Self) -> Connection
+pub fn Database::describe_plans(Self, String) -> (String, String)
 pub fn Database::detach_catalog(Self, String) -> Result[Unit, EngineError]
 pub fn Database::discard_table_prefix(Self, String, Int32) -> Result[Unit, String]
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
@@ -321,6 +326,14 @@ pub(all) struct ScanPushdown {
   limit : Int32?
 }
 pub fn ScanPushdown::empty() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StatementKind {
+  SessionControl
+  TransactionControl
+  TempDdl
+  Other
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct StructField {
