@@ -6,6 +6,55 @@ MoonBit bindings for DuckDB on native and JavaScript targets.
 > 0.6.4 → 0.7.0 breaking changes (structured errors, 128-bit Decimal, typed
 > Arrow vectors, the `quack` package move) with before/after examples.
 
+Zero-FFI, ultra-lightweight, instant-start DuckDB-compatible SQL engine in Pure MoonBit (`@f12o/duckdb` for JS ESM / Wasm-GC, `f4ah6o/duckdb/engine` for MoonBit), alongside native (`libduckdb`), Node.js (`@duckdb/node-api`), and browser WASM (`@duckdb/duckdb-wasm`) bindings plus Quack remote protocol helpers (`f4ah6o/duckdb/quack`).
+
+## Quick Start (`@f12o/duckdb` — Browser / Edge / Node)
+
+```bash
+pnpm add @f12o/duckdb
+```
+
+```ts
+import { Database } from "@f12o/duckdb";
+
+const db = new Database();
+db.register("sales", [
+  { region: "Aichi", amount: 1200 },
+  { region: "Tokyo", amount: 1800 },
+  { region: "Aichi", amount: 900 },
+]);
+const rows = db.query("SELECT region, SUM(amount) AS total FROM sales GROUP BY region");
+db.close();
+```
+
+- **Default entry (`@f12o/duckdb`)**: zero-dependency Pure ESM (`target=js`). Synchronous `query()` with no Web Worker, no `.wasm` loader, and no Node built-ins — works in browsers, Node, Bun, Deno, and Cloudflare Workers.
+- **Wasm-GC entry (`@f12o/duckdb/wasm`)**: optional `loadDuckDB(bytes)` entry paired with `@f12o/duckdb/core.wasm` for Wasm-GC environments.
+
+## `@f12o/duckdb` vs `@duckdb/duckdb-wasm`
+
+Refresh this table with `pnpm run build:bindings && pnpm run bench:vs-wasm -- --update-readme`, and
+verify the committed table with `pnpm run check:bench-readme`.
+
+<!-- bench:vs-duckdb-wasm:start -->
+| Metric | `@f12o/duckdb` (Pure JS) | `@duckdb/duckdb-wasm` (base) |
+|---|---|---|
+| Bundle (Raw / gzip / brotli) | 6.34 MB / 730.0 KB / 453.1 KB | 32.96 MB / 8.39 MB / 5.67 MB |
+| TTFQ (cold start, median) | 37.92 ms | 277.79 ms |
+| 10k rows GROUP BY | 2.84 ms | 0.49 ms |
+| 10k rows ORDER BY LIMIT 10 | 5.26 ms | 1.06 ms |
+| 100k rows GROUP BY | 11.55 ms | 0.89 ms |
+| 100k rows ORDER BY LIMIT 10 | 59.27 ms | 3.24 ms |
+| Edge / Sync API | Yes (no Worker, no Wasm loader) | Async Worker / Wasm init |
+<!-- bench:vs-duckdb-wasm:end -->
+
+The table is one recorded run (`benchmarks/vs_duckdb_wasm.json` names the machine and versions);
+timings are machine-specific. SQL coverage is tracked separately in [CONFORMANCE.md](CONFORMANCE.md).
+
+### When to use / When NOT to use
+
+- **Use `@f12o/duckdb`** for Edge Workers (Cloudflare Workers / Deno Deploy), lightweight browser UI filtering, Vitest/unit tests, and in-memory SQL over arrays or CSV up to ~10k–100k rows where bundle size, cold-start latency, and synchronous ergonomics matter.
+- **Use `@duckdb/duckdb-wasm`** (or native DuckDB) for multi-hundred-MB to multi-GB Parquet/Arrow files, SIMD-accelerated OLAP scans, HTTP range-request queries, or full DuckDB extension/SQL coverage.
+
 ## Targets
 
 - **Native**: links against `libduckdb` via the DuckDB C API.

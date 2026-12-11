@@ -13,3 +13,9 @@ node_modules/
 
 # Local audit/ablation scratch (not part of the deliverable)
 .audit/
+
+# Built npm distribution artifacts
+dist/
+packages/duckdb/dist/
+packages/duckdb/README.md
+packages/duckdb/LICENSE

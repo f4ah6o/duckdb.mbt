@@ -1,0 +1,22 @@
+import {
+  "f4ah6o/duckdb/engine",
+  // Scalar carries HUGEINT and DECIMAL as BigInt. The binding has to compare and convert
+  // them exactly before deciding whether a JS number can hold the value.
+  "moonbitlang/core/bigint" @big,
+}
+
+supported_targets = "+js+wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "js": {
+      "format": "esm",
+    },
+    "wasm-gc": {
+      "use-js-builtin-string": true,
+      "imported-string-constants": "_",
+    },
+  },
+)

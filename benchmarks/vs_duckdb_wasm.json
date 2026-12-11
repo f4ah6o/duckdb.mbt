@@ -1,0 +1,71 @@
+{
+  "measuredAt": "2026-12-11T12:37:18.634Z",
+  "machine": {
+    "hostname": "FUJITAnoMac-mini.local",
+    "platform": "darwin",
+    "arch": "arm64",
+    "release": "25.5.0",
+    "cpus": 10,
+    "model": "Apple M4"
+  },
+  "versions": {
+    "f12oDuckdb": "0.9.1",
+    "duckdbWasm": "1.33.1-dev128.0",
+    "duckdbWasmBuild": "base",
+    "moon": "moon 0.1.20261126 (ccd306a 2026-11-26)",
+    "node": "v26.14.0"
+  },
+  "bundle": {
+    "f12oDuckdbJs": {
+      "raw": 6650545,
+      "gzip": 747532,
+      "brotli": 463987
+    },
+    "f12oDuckdbWasmGc": {
+      "raw": 1323526,
+      "gzip": 523317,
+      "brotli": 384412
+    },
+    "duckdbWasm": {
+      "raw": 34563396,
+      "gzip": 8800541,
+      "brotli": 5942449
+    }
+  },
+  "ttfqMs": {
+    "f12oDuckdbJs": 37.92,
+    "duckdbWasm": 277.79
+  },
+  "queries": {
+    "1000": {
+      "f12oDuckdbJsUs": {
+        "group_by": 1116,
+        "top_n": 1004
+      },
+      "duckdbWasmUs": {
+        "group_by": 457,
+        "top_n": 659
+      }
+    },
+    "10000": {
+      "f12oDuckdbJsUs": {
+        "group_by": 2836,
+        "top_n": 5256
+      },
+      "duckdbWasmUs": {
+        "group_by": 489,
+        "top_n": 1065
+      }
+    },
+    "100000": {
+      "f12oDuckdbJsUs": {
+        "group_by": 11551,
+        "top_n": 59270
+      },
+      "duckdbWasmUs": {
+        "group_by": 894,
+        "top_n": 3237
+      }
+    }
+  }
+}

@@ -37,8 +37,8 @@
     },
     "README.mbt.md": {
       "kind": "user-facing",
-      "budgetBytes": 24928,
-      "note": "Package README; the support matrix is generated and drift-checked by support-matrix-drift."
+      "budgetBytes": 27776,
+      "note": "Package README; the support matrix is generated and drift-checked by support-matrix-drift, and the npm comparison table by check:bench-readme. The budget keeps room for the table's measured digits changing on regeneration."
     },
     "MIGRATION.md": {
       "kind": "user-facing",
