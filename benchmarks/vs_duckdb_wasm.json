@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-12-11T13:04:55.555Z",
+  "measuredAt": "2026-12-11T13:09:47.158Z",
   "machine": {
     "hostname": "FUJITAnoMac-mini.local",
     "platform": "darwin",
@@ -33,38 +33,38 @@
     }
   },
   "ttfqMs": {
-    "f12oDuckdbJs": 39.21,
-    "duckdbWasm": 276.9
+    "f12oDuckdbJs": 39.44,
+    "duckdbWasm": 279.28
   },
   "queries": {
     "1000": {
       "f12oDuckdbJsUs": {
-        "group_by": 1051,
-        "top_n": 989
+        "group_by": 1066,
+        "top_n": 1000
       },
       "duckdbWasmUs": {
-        "group_by": 487,
-        "top_n": 684
+        "group_by": 474,
+        "top_n": 643
       }
     },
     "10000": {
       "f12oDuckdbJsUs": {
-        "group_by": 2803,
-        "top_n": 4447
+        "group_by": 2875,
+        "top_n": 4519
       },
       "duckdbWasmUs": {
-        "group_by": 589,
-        "top_n": 963
+        "group_by": 489,
+        "top_n": 1017
       }
     },
     "100000": {
       "f12oDuckdbJsUs": {
-        "group_by": 11474,
-        "top_n": 40732
+        "group_by": 11804,
+        "top_n": 41839
       },
       "duckdbWasmUs": {
-        "group_by": 928,
-        "top_n": 3235
+        "group_by": 897,
+        "top_n": 3194
       }
     }
   }

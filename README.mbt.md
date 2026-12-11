@@ -44,11 +44,11 @@ verify the committed table with `pnpm run check:bench-readme`.
 | Metric | `@f12o/duckdb` (Pure JS) | `@duckdb/duckdb-wasm` (base) |
 |---|---|---|
 | Bundle (Raw / gzip / brotli) | 6.51 MB / 750.6 KB / 465.9 KB | 32.96 MB / 8.39 MB / 5.67 MB |
-| TTFQ (cold start, median) | 39.21 ms | 276.9 ms |
-| 10k rows GROUP BY | 2.80 ms | 0.59 ms |
-| 10k rows ORDER BY LIMIT 10 | 4.45 ms | 0.96 ms |
-| 100k rows GROUP BY | 11.47 ms | 0.93 ms |
-| 100k rows ORDER BY LIMIT 10 | 40.73 ms | 3.23 ms |
+| TTFQ (cold start, median) | 39.44 ms | 279.28 ms |
+| 10k rows GROUP BY | 2.88 ms | 0.49 ms |
+| 10k rows ORDER BY LIMIT 10 | 4.52 ms | 1.02 ms |
+| 100k rows GROUP BY | 11.80 ms | 0.90 ms |
+| 100k rows ORDER BY LIMIT 10 | 41.84 ms | 3.19 ms |
 | Edge / Sync API | Yes (no Worker, no Wasm loader) | Async Worker / Wasm init |
 <!-- bench:vs-duckdb-wasm:end -->
 
