@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-12-11T13:09:47.158Z",
+  "measuredAt": "2026-12-11T13:40:22.243Z",
   "machine": {
     "hostname": "FUJITAnoMac-mini.local",
     "platform": "darwin",
@@ -17,14 +17,14 @@
   },
   "bundle": {
     "f12oDuckdbJs": {
-      "raw": 6823959,
-      "gzip": 768604,
-      "brotli": 477070
+      "raw": 6826717,
+      "gzip": 769112,
+      "brotli": 477536
     },
     "f12oDuckdbWasmGc": {
-      "raw": 1356019,
-      "gzip": 535602,
-      "brotli": 393941
+      "raw": 1354269,
+      "gzip": 535763,
+      "brotli": 393745
     },
     "duckdbWasm": {
       "raw": 34563396,
@@ -33,38 +33,38 @@
     }
   },
   "ttfqMs": {
-    "f12oDuckdbJs": 39.44,
-    "duckdbWasm": 279.28
+    "f12oDuckdbJs": 40.64,
+    "duckdbWasm": 295.69
   },
   "queries": {
     "1000": {
       "f12oDuckdbJsUs": {
-        "group_by": 1066,
-        "top_n": 1000
+        "group_by": 1185,
+        "top_n": 950
       },
       "duckdbWasmUs": {
-        "group_by": 474,
-        "top_n": 643
+        "group_by": 539,
+        "top_n": 708
       }
     },
     "10000": {
       "f12oDuckdbJsUs": {
-        "group_by": 2875,
-        "top_n": 4519
+        "group_by": 2870,
+        "top_n": 4504
       },
       "duckdbWasmUs": {
-        "group_by": 489,
-        "top_n": 1017
+        "group_by": 545,
+        "top_n": 1097
       }
     },
     "100000": {
       "f12oDuckdbJsUs": {
-        "group_by": 11804,
-        "top_n": 41839
+        "group_by": 12128,
+        "top_n": 41404
       },
       "duckdbWasmUs": {
-        "group_by": 897,
-        "top_n": 3194
+        "group_by": 1185,
+        "top_n": 3368
       }
     }
   }
