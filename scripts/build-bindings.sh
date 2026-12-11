@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+PACKAGE_MODE=0
+if [ "${1:-}" = "--package" ]; then
+  PACKAGE_MODE=1
+fi
+
 moon build src/bindings --target js --release
 moon build src/bindings --target wasm-gc --release
 
@@ -11,10 +16,38 @@ cp _build/js/release/build/bindings/bindings.js "$OUT/core.mjs"
 cp _build/wasm-gc/release/build/bindings/bindings.wasm "$OUT/core.wasm"
 cp packages/duckdb/bindings/*.{mjs,mts} "$OUT/"
 
+# Minify core.mjs when esbuild or terser is available (skip with MINIFY=0 for debugging).
+# Packaging (--package / prepack) requires a minifier so an unminified 6.5 MB bundle is
+# never published to npm by mistake.
+if [ "${MINIFY:-1}" != "0" ]; then
+  ESBUILD=""
+  TERSER=""
+  if [ -x "./node_modules/.bin/esbuild" ]; then
+    ESBUILD="./node_modules/.bin/esbuild"
+  elif command -v esbuild >/dev/null 2>&1; then
+    ESBUILD="$(command -v esbuild)"
+  elif [ -x "./node_modules/.bin/terser" ]; then
+    TERSER="./node_modules/.bin/terser"
+  elif command -v terser >/dev/null 2>&1; then
+    TERSER="$(command -v terser)"
+  fi
+
+  if [ -n "$ESBUILD" ]; then
+    "$ESBUILD" "$OUT/core.mjs" --minify --format=esm --allow-overwrite --outfile="$OUT/core.mjs"
+  elif [ -n "$TERSER" ]; then
+    "$TERSER" "$OUT/core.mjs" --module --compress passes=2 --mangle -o "$OUT/core.mjs"
+  elif [ "$PACKAGE_MODE" = "1" ]; then
+    echo "error: --package requires esbuild or terser (install esbuild as a devDependency or on PATH)" >&2
+    exit 1
+  else
+    echo "warning: esbuild/terser not found; keeping unminified $OUT/core.mjs" >&2
+  fi
+fi
+
 # The npm tarball carries the repository README and license. They are copied only for a
 # package build (prepack), not by an ordinary build: a copy left in the working tree is a
 # second README that the agent-text check would otherwise have to budget.
-if [ "${1:-}" = "--package" ]; then
+if [ "$PACKAGE_MODE" = "1" ]; then
   cp README.mbt.md packages/duckdb/README.md
   cp LICENSE packages/duckdb/LICENSE
 fi
