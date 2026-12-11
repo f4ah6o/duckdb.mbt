@@ -73,7 +73,7 @@ priv enum PreparedCommand {
 ///|
 /// One parameter occurrence inside a prepared body: the character span it occupies and the
 /// NUMBER it binds to.
-pub(all) struct ParameterSpan {
+priv struct ParameterSpan {
   start : Int32
   end : Int32
   number : Int32
@@ -81,7 +81,7 @@ pub(all) struct ParameterSpan {
 
 ///|
 /// One `PREPARE` this database holds.
-pub(all) enum PreparedStatement {
+priv enum PreparedStatement {
   /// A body that parsed. `params` is in source order; `arity` is the highest number used.
   Stored(
     name~ : String,

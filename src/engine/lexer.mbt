@@ -13,7 +13,7 @@ fn escape_string_char(value : Int32) -> Char? {
 /// sync with the parser, and it keeps column names that happen to be unquoted words
 /// lexable without special cases.
 #derive(Eq)
-pub(all) enum TokenKind {
+priv enum TokenKind {
   /// An identifier or keyword.
   Ident(String)
   /// An integer or decimal numeric literal, kept as text until typed.
@@ -129,14 +129,14 @@ pub(all) enum TokenKind {
 
 ///|
 /// A token plus the offset it started at, so parse errors can point at the source.
-pub(all) struct Token {
+priv struct Token {
   kind : TokenKind
   offset : Int32
 }
 
 ///|
 /// Lex `input` into tokens. Returns a positioned error message on malformed input.
-pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
+fn tokenize(input : String) -> Result[Array[Token], EngineError] {
   tokenize_inner(input, false)
 }
 
@@ -148,7 +148,7 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
 /// binder. Every other statement goes through `tokenize`, which reports DuckDB's own
 /// "Values were not provided" error instead of a token stream, because a parameter in a
 /// statement that has no value for it is exactly that error.
-pub fn tokenize_with_parameters(
+fn tokenize_with_parameters(
   input : String,
 ) -> Result[Array[Token], EngineError] {
   tokenize_inner(input, true)

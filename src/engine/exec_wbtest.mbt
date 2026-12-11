@@ -2511,3 +2511,99 @@ test "overriding system or user value is accepted and ignored" {
     }
   }
 }
+
+///|
+test "eval: coalesce short-circuits per row and logical/case coerce integers" {
+  let db = Database::new()
+  // Constant COALESCE short-circuits before evaluating `'hello'::INT`.
+  inspect(
+    text_of(db.execute("SELECT COALESCE(1, 'hello'::INT)").unwrap()),
+    content="1",
+  )
+  // Per-row COALESCE short-circuiting over mixed NULL and non-NULL rows.
+  ignore(db.execute("CREATE TABLE co_t(id INTEGER, a INTEGER, b VARCHAR)"))
+  ignore(
+    db.execute(
+      "INSERT INTO co_t VALUES (1, 10, 'bad'), (2, NULL, '20'), (3, 30, 'still_bad')",
+    ),
+  )
+  inspect(
+    text_of(
+      db
+      .execute("SELECT id, COALESCE(a, b::INT) FROM co_t ORDER BY id")
+      .unwrap(),
+    ),
+    content="1|10 ; 2|20 ; 3|30",
+  )
+  // CASE truthiness & logical operator integer coercion.
+  inspect(
+    text_of(
+      db
+      .execute(
+        "SELECT CASE WHEN 1 THEN 13 ELSE 12 END, CASE WHEN 0 THEN 13 ELSE 12 END, 1 AND 0, 0 OR 2",
+      )
+      .unwrap(),
+    ),
+    content="13|12|false|true",
+  )
+  // Unary plus on VARCHAR is a Binder Error, while numeric unary plus stays valid.
+  match db.execute("SELECT +'hello'") {
+    Err(Binder(_)) => ()
+    _ => fail("expected Binder error for unary plus on VARCHAR")
+  }
+  inspect(
+    text_of(db.execute("SELECT +42, +(-3.5)").unwrap()),
+    content="42|-3.5",
+  )
+}
+
+///|
+test "numeric: implicit comparison cast, abs(-0.0), float division precision, and AVG(HUGEINT) overflow" {
+  let db = Database::new()
+  // 13-implicit-comparison-cast
+  inspect(
+    text_of(
+      db
+      .execute("SELECT '1000' > 20, DATE '2021-01-01' = '2021-01-01'")
+      .unwrap(),
+    ),
+    content="true|true",
+  )
+  // 29-abs-negative-zero
+  inspect(
+    text_of(
+      db
+      .execute("SELECT abs('-0.0'::DOUBLE)::VARCHAR, 1.0 / abs('-0.0'::DOUBLE)")
+      .unwrap(),
+    ),
+    content="0.0|Infinity",
+  )
+  // 39-float-overflow: FLOAT / FLOAT computes in single precision and overflows to Infinity.
+  inspect(
+    text_of(db.execute("SELECT 2e38::FLOAT / 0.1::FLOAT").unwrap()),
+    content="Infinity",
+  )
+  // 44-hugeint-sum-overflow: AVG over HUGEINT detects 128-bit sum overflow.
+  match
+    db.execute(
+      "SELECT AVG(170141183460469231731687303715884105727) FROM range(10)",
+    ) {
+    Err(InvalidInput(_)) => ()
+    _ => fail("expected InvalidInput overflow error for AVG(HUGEINT)")
+  }
+}
+
+///|
+test "string: length counts Unicode code points and upper/lower fold non-ASCII" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      db
+      .execute(
+        "SELECT upper('áaaá'), lower('S̈'), length('🤦🏼‍♂️')",
+      )
+      .unwrap(),
+    ),
+    content="ÁAAÁ|s̈|5",
+  )
+}

@@ -338,3 +338,99 @@ test "max_expression_depth bounds the expression tree the parser accepts" {
     content="ERR[invalid_input]",
   )
 }
+
+///|
+test "exec_context: interleaved ChunkStreams keep per-database session settings isolated" {
+  let db_int = Database::with_vector_size(1)
+  inspect(settings_show(db_int, "SET integer_division=true"), content="")
+  ignore(db_int.execute("CREATE TABLE t(a INTEGER)"))
+  ignore(db_int.execute("INSERT INTO t VALUES (7), (9)"))
+
+  let db_flt = Database::with_vector_size(1)
+  inspect(settings_show(db_flt, "SET integer_division=false"), content="")
+  ignore(db_flt.execute("CREATE TABLE t(a INTEGER)"))
+  ignore(db_flt.execute("INSERT INTO t VALUES (7), (9)"))
+
+  let s_int = db_int.stream("SELECT a / 2 FROM t").unwrap()
+  let s_flt = db_flt.stream("SELECT a / 2 FROM t").unwrap()
+
+  // Interleave pulls across the two databases: each pull must observe its own DB's setting.
+  let c1 = s_int.next_chunk().unwrap()
+  let c2 = s_flt.next_chunk().unwrap()
+  let c3 = s_int.next_chunk().unwrap()
+  let c4 = s_flt.next_chunk().unwrap()
+
+  inspect(c1.columns[0].value_at(0).to_duckdb_string(), content="3")
+  inspect(c2.columns[0].value_at(0).to_duckdb_string(), content="3.5")
+  inspect(c3.columns[0].value_at(0).to_duckdb_string(), content="4")
+  inspect(c4.columns[0].value_at(0).to_duckdb_string(), content="4.5")
+}
+
+///|
+test "exec_context: multi-statement SET and RESET arithmetic settings apply within the same batch" {
+  let db = Database::new()
+  inspect(
+    settings_show(db, "SET integer_division=true; SELECT 7 / 2"),
+    content="3",
+  )
+  inspect(
+    settings_show(db, "RESET integer_division; SELECT 7 / 2"),
+    content="3.5",
+  )
+  inspect(
+    settings_show(db, "SET error_on_division_by_zero=false; SELECT 7 // 0"),
+    content="NULL",
+  )
+  inspect(
+    settings_show(db, "RESET error_on_division_by_zero; SELECT 7 // 0"),
+    content="ERR[invalid_input]",
+  )
+}
+
+///|
+test "exec_context: execute and stream restore active_exec_context on exit" {
+  let db = Database::new()
+  inspect(settings_show(db, "SET integer_division=true"), content="")
+  inspect(settings_show(db, "SET default_collation='nocase'"), content="")
+  // After execute returns, the module-level active_exec_context must be back at defaults.
+  assert_false(active_exec_context.val.integer_division)
+  assert_eq(active_exec_context.val.default_collation, "")
+  // Even after an erroring statement, active_exec_context must not leak.
+  inspect(settings_show(db, "SELECT 7 / 0"), content="ERR[invalid_input]")
+  assert_false(active_exec_context.val.integer_division)
+  assert_eq(active_exec_context.val.default_collation, "")
+  // Blocking stream (ORDER BY) must see default_connection settings and restore on exit.
+  ignore(db.execute("CREATE TABLE t(a INTEGER)"))
+  ignore(db.execute("INSERT INTO t VALUES (7), (9)"))
+  let stream = db.stream("SELECT a / 2 FROM t ORDER BY a").unwrap()
+  assert_false(active_exec_context.val.integer_division)
+  assert_eq(active_exec_context.val.default_collation, "")
+  let chunk = stream.next_chunk().unwrap()
+  inspect(chunk.columns[0].value_at(0).to_duckdb_string(), content="3")
+  inspect(chunk.columns[0].value_at(1).to_duckdb_string(), content="4")
+  assert_false(active_exec_context.val.integer_division)
+  assert_eq(active_exec_context.val.default_collation, "")
+}
+
+///|
+test "exec_context: nested with_connection_runtime restores outer ExecContext" {
+  let db = Database::new()
+  let conn = db.connect()
+  let outer : ExecContext = {
+    ..ExecContext::default(),
+    integer_division: true,
+    default_collation: "nocase",
+  }
+  let (inner_val, outer_after) = with_exec_context(outer, () => {
+    let inner_val = with_connection_runtime(Some(conn), () => {
+      (integer_division_enabled(), session_default_collation())
+    })
+    // Outer context must be restored, not overwritten with conn.db's defaults.
+    let outer_after = (integer_division_enabled(), session_default_collation())
+    (inner_val, outer_after)
+  })
+  assert_eq(inner_val, (false, None))
+  assert_eq(outer_after, (true, Some("nocase")))
+  assert_false(active_exec_context.val.integer_division)
+  assert_eq(active_exec_context.val.default_collation, "")
+}

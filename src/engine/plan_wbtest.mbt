@@ -377,3 +377,131 @@ test "binder: comparison operands share a type" {
     _ => fail("not a select")
   }
 }
+
+///|
+test "plan: ORDER BY ordinal out of range rejects, SELECT aliases do not shadow input, and WHERE resolves aliases" {
+  let db = Database::new()
+  // 45-order-by-ordinal-out-of-range: must not fall back to source_schema.
+  match
+    db.execute(
+      "SELECT a FROM (VALUES (11, 22), (12, 21), (13, 22)) t(a, b) ORDER BY 2",
+    ) {
+    Err(Binder(_)) => ()
+    _ =>
+      fail("expected Binder error for ORDER BY 2 when select list has 1 column")
+  }
+  // 38-select-alias-shadows-input: second `i` reads FROM column `tbl.i`, not earlier `NULL i`.
+  inspect(
+    text_of(db.execute("SELECT NULL i, i j FROM range(5) tbl(i)").unwrap()),
+    content="NULL|0 ; NULL|1 ; NULL|2 ; NULL|3 ; NULL|4",
+  )
+  // 11-alias-in-where: select-list alias is visible in WHERE when FROM has no such column.
+  inspect(
+    text_of(
+      db
+      .execute(
+        "SELECT i % 2 AS k FROM (VALUES (1), (2), (3)) t(i) WHERE k <> 0 ORDER BY 1",
+      )
+      .unwrap(),
+    ),
+    content="1 ; 1",
+  )
+  // FROM column still takes precedence over a select-list alias of the same name in WHERE.
+  inspect(
+    text_of(
+      db
+      .execute("SELECT i + 10 AS i FROM (VALUES (1), (2)) t(i) WHERE i = 1")
+      .unwrap(),
+    ),
+    content="11",
+  )
+}
+
+///|
+/// `ORDER BY ... LIMIT k [OFFSET o]` fuses into `PhysicalTopN` in `optimize_physical`
+/// and matches unoptimized `MergeSort + Limit` identically across ties, NULLs, offsets, and k=1.
+test "optimizer: PhysicalTopN plan shape and equivalence" {
+  let db = plan_fixture()
+  let statement = match
+    parse_sql("select a from t where a > 1 order by a desc limit 2 offset 1") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      let physical = optimize_physical(
+        compile_physical(logical) catch {
+          _ => fail("lowering failed")
+        },
+      )
+      inspect(
+        physical.describe(),
+        content="TopN(1, 2, 1, Project(1, Filter(Scan(4 rows, 2 cols))))",
+      )
+    }
+    _ => fail("not a select")
+  }
+  // Project over ORDER BY (non-selected sort key) pushes TopN below Project.
+  let statement2 = match
+    parse_sql("select a + 1 from t order by b desc limit 2") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement2 {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      let physical = optimize_physical(
+        compile_physical(logical) catch {
+          _ => fail("lowering failed")
+        },
+      )
+      inspect(
+        physical.describe(),
+        content="Project(1, TopN(1, 2, 0, Scan(4 rows, 2 cols)))",
+      )
+    }
+    _ => fail("not a select")
+  }
+  // Equivalence with optimizer disabled across ties (stability), NULLS FIRST/LAST, offsets, k=1.
+  let opt = Database::new()
+  let noopt = Database::new().with_optimizer(false)
+  let setup = [
+    "CREATE TABLE items (id INTEGER, grp INTEGER, label VARCHAR)", "INSERT INTO items VALUES (1, 2, 'a'), (2, NULL, 'b'), (3, 1, 'c'), (4, 2, 'd'), (5, 1, 'e'), (6, NULL, 'f'), (7, 2, 'g'), (8, 3, 'h'), (9, 1, 'i'), (10, 0, 'j')",
+  ]
+  for sql in setup {
+    ignore(opt.execute(sql).unwrap())
+    ignore(noopt.execute(sql).unwrap())
+  }
+  let queries = [
+    "SELECT id, grp, label FROM items ORDER BY grp ASC LIMIT 1", "SELECT id, grp, label FROM items ORDER BY grp ASC LIMIT 4",
+    "SELECT id, grp, label FROM items ORDER BY grp ASC NULLS FIRST LIMIT 4 OFFSET 1",
+    "SELECT id, grp, label FROM items ORDER BY grp DESC NULLS LAST, id ASC LIMIT 5 OFFSET 2",
+    "SELECT id, grp, label FROM items ORDER BY grp ASC LIMIT 3 OFFSET 20", "SELECT id, label FROM items ORDER BY grp ASC LIMIT 8",
+    "SELECT i, i % 7 AS bucket FROM range(500) t(i) ORDER BY bucket ASC, i DESC LIMIT 10 OFFSET 5",
+  ]
+  for sql in queries {
+    let a = text_of(opt.execute(sql).unwrap())
+    let b = text_of(noopt.execute(sql).unwrap())
+    assert_eq(a, b)
+  }
+}
+
+///|
+test "plan: WHERE alias resolution does not inline volatile sequence calls" {
+  let db = Database::new()
+  ignore(db.execute("CREATE SEQUENCE seq_where START 1"))
+  match
+    db.execute("SELECT nextval('seq_where') AS k FROM range(2) WHERE k > 0") {
+    Err(Binder(_)) => ()
+    _ =>
+      fail(
+        "expected Binder error instead of double-evaluating nextval in WHERE",
+      )
+  }
+  // Sequence must not have been advanced by the rejected statement.
+  inspect(
+    text_of(db.execute("SELECT nextval('seq_where')").unwrap()),
+    content="1",
+  )
+}

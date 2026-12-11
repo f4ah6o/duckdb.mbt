@@ -45,15 +45,6 @@ let cancel_check_interval : Int32 = 2048
 /// loops read this channel instead of threading a token through every expression and operator
 /// signature. Every entry point saves and restores the previous state with `defer`, so a failed,
 /// cancelled, or interleaved query can never leak cancelled state into subsequent queries.
-priv struct CancelContext {
-  mut token : CancelToken?
-  mut stream_token : CancelToken?
-}
-
-///|
-let cancel_context : Ref[CancelContext] = {
-  val: { token: None, stream_token: None, },
-}
 
 ///|
 /// Separate Ref so test-only mutation never triggers `unused_mut` in non-test builds.
@@ -66,47 +57,25 @@ fn check_active_cancel() -> Unit raise EngineError {
     Some(hook) => hook()
     None => ()
   }
-  match cancel_context.val.stream_token {
+  match active_exec_context.val.stream_token {
     Some(token) => token.check()
     None => ()
   }
-  match cancel_context.val.token {
+  match active_exec_context.val.cancel_token {
     Some(token) => token.check()
     None => ()
   }
 }
 
 ///|
-/// Run `body` with `token` and `stream_token` active, restoring previous tokens on exit.
-fn[T] with_cancel_tokens(
-  token : CancelToken?,
-  stream_token : CancelToken?,
-  body : () -> T raise EngineError,
-) -> T raise EngineError {
-  let prev_token = cancel_context.val.token
-  let prev_stream = cancel_context.val.stream_token
-  cancel_context.val.token = token
-  cancel_context.val.stream_token = stream_token
-  defer {
-    cancel_context.val.token = prev_token
-    cancel_context.val.stream_token = prev_stream
-  }
-  body()
-}
-
-///|
-/// Run a `Result`-returning `body` with `token` active, restoring previous tokens on exit.
+/// Run a `Result`-returning `body` with `token` active, restoring previous context on exit.
 fn[T] with_cancel_token_result(
   token : CancelToken?,
   body : () -> Result[T, EngineError],
 ) -> Result[T, EngineError] {
-  let prev_token = cancel_context.val.token
-  let prev_stream = cancel_context.val.stream_token
-  cancel_context.val.token = token
-  cancel_context.val.stream_token = None
-  defer {
-    cancel_context.val.token = prev_token
-    cancel_context.val.stream_token = prev_stream
-  }
-  body()
+  let cur = active_exec_context.val
+  with_exec_context_result(
+    { ..cur, cancel_token: token, stream_token: None, },
+    body,
+  )
 }

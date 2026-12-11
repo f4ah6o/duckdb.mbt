@@ -40,7 +40,7 @@ pub(all) enum AggregateKind {
 ///|
 /// The canonical SQL name of the aggregate, which is what to_aggregate_state takes and what a
 /// "different functions" error prints.
-pub fn AggregateKind::name(self : AggregateKind) -> String {
+fn AggregateKind::name(self : AggregateKind) -> String {
   match self {
     Count => "count"
     Sum => "sum"
@@ -56,7 +56,7 @@ pub fn AggregateKind::name(self : AggregateKind) -> String {
 ///|
 /// The aggregate kind a name denotes, case-insensitively; None names an aggregate this engine
 /// does not expose a state for.
-pub fn aggregate_kind_of_name(text : String) -> AggregateKind? {
+fn aggregate_kind_of_name(text : String) -> AggregateKind? {
   match text.to_lower() {
     "count" => Some(AggregateKind::Count)
     "sum" => Some(AggregateKind::Sum)
@@ -74,7 +74,7 @@ pub fn aggregate_kind_of_name(text : String) -> AggregateKind? {
 /// publish. None is the EXPORT_STATE refusal: DuckDB itself reports
 /// "does not have a state type callback defined" for sum(BIGNUM), which is the same shape of
 /// absence.
-pub fn aggregate_kind_of_func(func : AggFunc) -> AggregateKind? {
+fn aggregate_kind_of_func(func : AggFunc) -> AggregateKind? {
   match func {
     AggFunc::Count => Some(AggregateKind::Count)
     AggFunc::Sum => Some(AggregateKind::Sum)
@@ -96,7 +96,7 @@ pub fn aggregate_kind_of_func(func : AggFunc) -> AggregateKind? {
 /// It carries the kind and BOTH types, because finalize is decided statically: its result type
 /// is result, while the state's storage is described by arg (a DECIMAL sum keeps the unscaled
 /// integer and the scale separately, and an INTERVAL average keeps months/days/micros).
-pub fn aggregate_state_type(
+fn aggregate_state_type(
   kind : AggregateKind,
   arg : LogicalType,
   result : LogicalType,
@@ -105,28 +105,12 @@ pub fn aggregate_state_type(
 }
 
 ///|
-/// The state's field names, in the order DuckDB's own state struct declares them.
-pub fn AggregateKind::field_names(self : AggregateKind) -> Array[String] {
-  match self {
-    Count => ["count"]
-    Sum => ["value"]
-    Avg => ["count", "value"]
-    Min | Max => ["value"]
-    Fsum => ["value", "err"]
-    Favg => ["count", "value", "err"]
-    // One field, so the state renders as its value (the oracle renders lttb's state as a
-    // bare list) and a single-field state IS the buffered list.
-    Lttb(_) => ["points"]
-  }
-}
-
-///|
 /// A state value, carrying its kind and accumulator fields.
 ///
 /// The kind travels in the VALUE as well as in the type because a state can be handled where no
 /// type is available (a list element, a boxed cell); rendering and finalize then still know what
 /// they are looking at.
-pub fn aggregate_state_value(
+fn aggregate_state_value(
   kind : AggregateKind,
   fields : Array[(String, Scalar)],
 ) -> Scalar {

@@ -49,7 +49,7 @@ fn hidden_rowid_index(names : Array[String]) -> Int32? raise EngineError {
 /// streaming pipeline is only worth its complexity once a measurement justifies it. The
 /// chunk boundaries are still real: results are emitted as 2048-row `Chunk`s and the
 /// chunk-size-independence tests hold the operators to that.
-pub(all) struct Relation {
+priv struct Relation {
   names : Array[String]
   types : Array[LogicalType]
   /// Typed contiguous storage: one column per result column, each with its own validity
@@ -60,13 +60,13 @@ pub(all) struct Relation {
 
 ///|
 /// A relation with no columns and `row_count` rows. Used for `SELECT` without `FROM`.
-pub fn Relation::unit(row_count : Int32) -> Relation {
+fn Relation::unit(row_count : Int32) -> Relation {
   { names: [], types: [], columns: [], row_count, }
 }
 
 ///|
 /// A relation with no columns and no rows.
-pub fn Relation::empty() -> Relation {
+fn Relation::empty() -> Relation {
   { names: [], types: [], columns: [], row_count: 0, }
 }
 
@@ -177,7 +177,7 @@ fn cross_relations(relations : Array[Relation]) -> Relation raise EngineError {
 
 ///|
 /// Build a typed column from one scalar array, marking NULL entries in the bitmap.
-pub fn column_from_scalars(
+fn column_from_scalars(
   logical_type : LogicalType,
   values : Array[Scalar],
 ) -> Column {
@@ -408,7 +408,7 @@ pub fn column_from_scalars(
 /// Row-major input survives only at the edges -- table load, `VALUES`, aggregate output --
 /// where the values genuinely arrive as rows. Everything between operators is columnar, and
 /// this is the single place that conversion is allowed to happen.
-pub fn Relation::from_rows(
+fn Relation::from_rows(
   names : Array[String],
   types : Array[LogicalType],
   rows : Array[Array[Scalar]],
@@ -433,7 +433,7 @@ pub fn Relation::from_rows(
 ///
 /// `VALUES` produces column-major data already (it has to unify each column's type), so this
 /// avoids transposing twice.
-pub fn Relation::from_columns(
+fn Relation::from_columns(
   names : Array[String],
   types : Array[LogicalType],
   data : Array[Array[Scalar]],

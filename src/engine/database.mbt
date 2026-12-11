@@ -1,6 +1,6 @@
 ///|
 /// A stored table: declared column names and types plus materialized rows.
-pub(all) struct Table {
+priv struct Table {
   name : String
   /// `TEMP`/`TEMPORARY`: the table lives in the session's own schema. A temp table shadows the
   /// persistent table of the same name, which is the resolution order DuckDB uses.
@@ -100,7 +100,7 @@ pub(all) struct AliasType {
 /// on 2.0.1: dropping the base table turns `SELECT * FROM v` into a Catalog error, and a column
 /// added to the base appears in the view's `SELECT *`), so a reference executes `query` where the
 /// view is named instead of reading a snapshot taken at CREATE.
-pub(all) struct View {
+priv struct View {
   name : String
   /// Column aliases from `CREATE VIEW <name>(<columns>)`, applied positionally. Empty when the
   /// statement named none.
@@ -128,57 +128,57 @@ fn View::clone_snapshot(self : View) -> View {
 ///
 /// P1 keeps everything in memory and has no transactions; `Unsupported` is returned for
 /// anything the engine cannot honour rather than silently ignoring it.
-pub(all) struct Database {
-  tables : Array[Table]
+pub struct Database {
+  priv tables : Array[Table]
   /// Stored views. They share the name space with tables: one name means one object per schema
   /// layer (measured on 2.0.1: `CREATE VIEW v` when a table `v` exists is a Catalog error).
-  views : Array[View]
+  priv views : Array[View]
   /// Stored sequences. They share the name space with tables: one name means one object.
-  sequences : Array[Sequence]
+  priv sequences : Array[Sequence]
   /// Rows per emitted chunk. Results must not depend on it; the chunk-size independence
   /// test holds that invariant, which is what makes it safe to retune for performance.
-  vector_size : Int32
+  priv vector_size : Int32
   /// Whether plan rewrites are applied before execution.
   ///
   /// Turned off by `Database::with_optimizer(false)` so the same query can be run with and
   /// without the rewrites. Optimized-vs-unoptimized verification needs both paths to exist and
   /// to be executable on demand, not one of them to be a comment.
-  optimize : Bool
+  priv optimize : Bool
   /// `regex_match_operator_semantics = 'full'`. A session setting that changes what `~` means,
   /// so it is carried and read by the parser rather than ignored.
-  mut regex_match_operator_full : Bool
+  priv mut regex_match_operator_full : Bool
   /// `order_by_non_integer_literal = true`: DuckDB refuses a non-integer literal as an ORDER BY
   /// key by default ("ORDER BY non-integer literal has no effect.") and accepts it as a
   /// constant, no-op key once the setting is on. The setting is carried because the answer
   /// differs between the two states -- one rejects the statement, the other sorts by the
   /// remaining keys -- so ignoring it would answer a question the user did not ask.
-  mut order_by_non_integer_literal : Bool
+  priv mut order_by_non_integer_literal : Bool
   /// `scalar_subquery_error_on_multiple_rows`: TRUE (DuckDB's default) makes a scalar subquery
   /// that returns more than one row an error. With the setting off DuckDB returns one of the
   /// rows and does not define which; this engine returns the first, so the value is never a
   /// guess that a later scan could silently change. The setting exists because the two states
   /// answer differently, so ignoring it would answer a question the user did not ask.
-  mut scalar_subquery_error_on_multiple_rows : Bool
+  priv mut scalar_subquery_error_on_multiple_rows : Bool
   /// `integer_division = true`: `/` between two integers truncates toward zero and keeps an
   /// integer type instead of producing a DOUBLE, so `7/2` is `3` and not `3.5`. DuckDB 2.0.1
   /// applies it to integer operands only (measured: `7/2.0`, `7.0/2` and `DECIMAL/INTEGER` are
   /// still floating point division), and a zero divisor raises even for a floating point
   /// operand, which is why the setting is carried rather than mapped onto `//`.
-  mut integer_division : Bool
+  priv mut integer_division : Bool
   /// `ieee_floating_point_ops = false`: the floating point operations that DuckDB guards raise
   /// instead of answering infinity or NaN. Measured on 2.0.1 for the operations this engine
   /// implements: `x/0`, `x%0` and `power(0.0, negative)` are errors, while `1e308*1e308` still
   /// answers `inf` -- the setting is not a blanket finite-result check.
-  mut ieee_floating_point_ops : Bool
+  priv mut ieee_floating_point_ops : Bool
   /// `error_on_division_by_zero = false`: a division or modulo by a zero divisor answers NULL
   /// instead of raising. Measured on 2.0.1: it turns `//`, `%`, `divide()`, `mod()` and a
   /// floating point operation already denied by `ieee_floating_point_ops=false` into NULL, and
   /// leaves IEEE 754 division answering infinity.
-  mut error_on_division_by_zero : Bool
+  priv mut error_on_division_by_zero : Bool
   /// `default_order = 'DESCENDING'`: the direction an ORDER BY key takes when it names none.
   /// Carried here and read by the parser, which records the direction on each key; an explicit
   /// ASC or DESC still wins, and `RESET default_order` restores ascending.
-  mut default_order_descending : Bool
+  priv mut default_order_descending : Bool
   /// `default_collation = 'nocase'`: the collation every VARCHAR comparison, GROUP BY key,
   /// ORDER BY key and DISTINCT value uses when the expression names no explicit `COLLATE`.
   ///
@@ -190,24 +190,24 @@ pub(all) struct Database {
   /// means, never the rows already stored. (This engine's catalog stores a type, not a
   /// collation -- a column definition's `COLLATE` is refused by name in the parser -- so there
   /// is no stored collation for a later SET to rewrite.)
-  mut default_collation : String
+  priv mut default_collation : String
   /// `max_expression_depth`: the parser's expression depth limit, 1000 by default. DuckDB
   /// raises "Max expression depth limit of N exceeded" while parsing, before any later pass
   /// recurses over the expression tree, which is why the limit lives on the parser.
-  mut max_expression_depth : Int32
+  priv mut max_expression_depth : Int32
   /// Statements stored by `PREPARE`, in creation order. One name means one statement: a second
   /// PREPARE with the same name replaces the first (measured on 2.0.1).
-  mut prepared : Array[PreparedStatement]
+  priv mut prepared : Array[PreparedStatement]
   /// Working tables of the `WITH RECURSIVE` fixpoints being evaluated, innermost last.
   ///
   /// Execution state, not catalog: a recursive term references its own CTE, and the rows that
   /// reference sees are the ones the PREVIOUS iteration produced. Carrying it here is what lets
   /// the reference to a recursive CTE be an ordinary FROM source instead of a second binder.
-  mut recursive_frames : Array[(String, Relation)]
+  priv recursive_frames : Array[(String, Relation)]
   /// Macros created by `CREATE MACRO`, in creation order. One name means one macro: a second
   /// plain CREATE of the same name is a Catalog Error, and `OR REPLACE` replaces it (measured
   /// on 2.0.1).
-  mut macros : Array[Macro]
+  priv macros : Array[Macro]
   /// The views whose bodies are being expanded right now, as "main:<name>" / "temp:<name>".
   ///
   /// `CREATE OR REPLACE VIEW v AS SELECT ... FROM v` is ACCEPTED by DuckDB -- the body binds
@@ -215,21 +215,21 @@ pub(all) struct Database {
   /// where 2.0.1 raises a Binder error ("infinite recursion detected: attempting to recursively
   /// bind view"). A view is expanded inline here, so the same statement would otherwise recurse
   /// until the stack dies; this stack is what turns it into that Binder error.
-  mut expanding_views : Array[String]
+  priv expanding_views : Array[String]
   /// ENUM types created by `CREATE TYPE`, in creation order. A type name is resolved while the
   /// TYPE is parsed, so the parser sees this list; the executor is what adds to it.
-  mut enums : Array[EnumType]
+  priv enums : Array[EnumType]
   /// ALIAS types created by `CREATE TYPE`, in creation order. Kept apart from `enums` because a
   /// cast to an enum is a label lookup while a cast to an alias is its base type's cast, and
   /// mixing the two lists would lose which rule applies. A CREATE TYPE name may not collide with
   /// a name in EITHER list.
-  mut alias_types : Array[AliasType]
+  priv alias_types : Array[AliasType]
   /// Attached external catalogs registered via `Database::attach_catalog`.
-  external_catalogs : Array[ExternalCatalog]
+  priv external_catalogs : Array[ExternalCatalog]
   /// Monotonic commit counter incremented on each committed persistent catalog/data write.
-  mut commit_version : Int64
+  priv mut commit_version : Int64
   /// Default connection context used by `Database::execute` / `execute_cancellable` / `open_query`.
-  mut default_conn : Connection?
+  priv mut default_conn : Connection?
 }
 
 ///|
@@ -494,7 +494,7 @@ let recursive_row_bound : Int32 = 1000000
 
 ///|
 /// Case-insensitive table lookup.
-pub fn Database::find_table(self : Database, name : String) -> Table? {
+fn Database::find_table(self : Database, name : String) -> Table? {
   let target = name.to_lower()
   // A TEMP table lives in the session's own schema and SHADOWS the persistent table of the same
   // name (measured on 2.0.1: `SELECT * FROM t` reads the temp rows, and `DROP TABLE t` removes
@@ -519,7 +519,7 @@ fn find_table_layer(db : Database, name : String, temp : Bool) -> Table? {
 
 ///|
 /// Case-insensitive view lookup, with the same TEMP shadowing rule as `find_table`.
-pub fn Database::find_view(self : Database, name : String) -> View? {
+fn Database::find_view(self : Database, name : String) -> View? {
   match find_view_layer(self, name, true) {
     Some(view) => Some(view)
     None => find_view_layer(self, name, false)
@@ -579,34 +579,36 @@ pub fn Database::execute_reference(
   self
   .default_connection()
   .run_reference(fn() {
-    install_session_arithmetic(self)
-    install_session_collation(self)
-    let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
-    match
-      parse_sql_with(
-        sql,
-        self.regex_match_operator_full,
-        default_order_descending=self.default_order_descending,
-        max_expression_depth=self.max_expression_depth,
-        enum_types=self.enums,
-        alias_types=self.alias_types,
-      ) {
-      Err(error) => Err(error)
-      Ok(statement) =>
-        match statement {
-          Select(stmt) =>
-            Ok(execute_select_reference(self, stmt)) catch {
-              error => Err(error)
-            }
-          _ =>
-            Err(
-              EngineError::NotSupported(
-                feature="reference path for non-SELECT statement",
-                detail="the reference path executes SELECT only",
-              ),
-            )
-        }
-    }
+    with_exec_context_result(ExecContext::from_database(self), fn() {
+      let sql = expand_macro_calls(self, sql) catch {
+        error => return Err(error)
+      }
+      match
+        parse_sql_with(
+          sql,
+          self.regex_match_operator_full,
+          default_order_descending=self.default_order_descending,
+          max_expression_depth=self.max_expression_depth,
+          enum_types=self.enums,
+          alias_types=self.alias_types,
+        ) {
+        Err(error) => Err(error)
+        Ok(statement) =>
+          match statement {
+            Select(stmt) =>
+              Ok(execute_select_reference(self, stmt)) catch {
+                error => Err(error)
+              }
+            _ =>
+              Err(
+                EngineError::NotSupported(
+                  feature="reference path for non-SELECT statement",
+                  detail="the reference path executes SELECT only",
+                ),
+              )
+          }
+      }
+    })
   })
 }
 
@@ -1282,7 +1284,12 @@ fn execute_statement(
       notify_local_sequence_write(name, temp)
       QueryOutput::empty()
     }
-    CreateMacro(name~, params~, body~, is_table~, or_replace~) => {
+    CreateMacro(temp=true, ..) =>
+      raise EngineError::NotSupported(
+        feature="CREATE TEMP MACRO",
+        detail="macros have no connection-local catalog; registering this macro would expose it to other connections",
+      )
+    CreateMacro(name~, params~, body~, is_table~, or_replace~, ..) => {
       let existing = find_macro(db, name) is Some(_)
       if existing && !or_replace {
         // Measured on 2.0.1: a second plain CREATE of the same name is a Catalog Error, and only
@@ -1395,14 +1402,17 @@ fn execute_statement(
       // ones the settings above accept.
       if name.to_lower() == "integer_division" {
         db.integer_division = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "ieee_floating_point_ops" {
         db.ieee_floating_point_ops = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "error_on_division_by_zero" {
         db.error_on_division_by_zero = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "max_expression_depth" {
@@ -1537,8 +1547,9 @@ fn execute_statement(
           detail="only RESET of a setting this engine carries or accepts as a documented no-op is implemented; resetting a setting it refuses would be a no-op whose value nobody checked",
         )
       }
-      // The same immediate install the SET arm does, for `RESET default_collation` inside a
-      // batch: the statement entry point already installed the value this reset is replacing.
+      // The same immediate install the SET arm does, for `RESET ...` inside a batch:
+      // the statement entry point already installed the values this reset is replacing.
+      install_session_arithmetic(db)
       install_session_collation(db)
       QueryOutput::empty()
     }
@@ -1729,7 +1740,7 @@ fn session_noop_setting(name : String) -> Bool {
 
 ///|
 /// Rows in the table, counting rows still pending in the write buffer.
-pub fn Table::row_count(self : Table) -> Int32 {
+fn Table::row_count(self : Table) -> Int32 {
   let stored = match self.typed {
     Some(columns) =>
       if columns.length() > 0 {
@@ -1748,7 +1759,7 @@ pub fn Table::row_count(self : Table) -> Int32 {
 /// Called by readers, so an insert costs O(inserted) and a read pays one typed copy of the
 /// pending rows only. Rebuilding from the whole row list on every insert is what made batched
 /// loads quadratic.
-pub fn Table::flush(self : Table) -> Unit {
+fn Table::flush(self : Table) -> Unit {
   if self.pending.length() == 0 {
     return
   }
@@ -2168,7 +2179,7 @@ fn Table::scan_slice(
 
 ///|
 /// One row as scalars, reading typed storage.
-pub fn Table::row_at(self : Table, row : Int32) -> Array[Scalar] {
+fn Table::row_at(self : Table, row : Int32) -> Array[Scalar] {
   let out : Array[Scalar] = []
   match self.typed {
     Some(columns) =>
@@ -2464,7 +2475,7 @@ fn execute_reference_relation(
   }
   // Aliases are expanded before the lift, as the planner does it, so an earlier alias may be
   // named by a later item and by a window clause.
-  let aliased_items = resolve_select_aliases(expanded_items)
+  let aliased_items = resolve_select_aliases(expanded_items, source.names)
   let items = lift_windows(aliased_items, window_calls)
   // The same column expansion the planner performs, so the two routes turn one select list into
   // the same items: `UNNEST(<struct>)` is one field read per leaf, never a row expansion.
@@ -2485,7 +2496,14 @@ fn execute_reference_relation(
     reject_collated_distinct(items)
   }
   let filtered = match stmt.where_ {
-    Some(predicate) => apply_filter(source, predicate)
+    Some(predicate) => {
+      let resolved_pred = resolve_where_aliases(
+        predicate,
+        aliased_items,
+        source.names,
+      )
+      apply_filter(source, resolved_pred, origins=Some(source_origins))
+    }
     None => source
   }
   // The same aggregate detection the planner uses, windows included: an aggregate inside a
@@ -3164,12 +3182,16 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 
 ///|
 /// Apply WHERE, keeping rows whose predicate is exactly TRUE.
-fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
+fn apply_filter(
+  rel : Relation,
+  predicate : Expr,
+  origins~ : Array[String]? = None,
+) -> Relation raise EngineError {
   check_active_cancel()
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
   let bound = coerce_to_boolean(
-    bind_expr({ names: rel.names, types: rel.types, origins: None, }, predicate),
+    bind_expr({ names: rel.names, types: rel.types, origins, }, predicate),
     "WHERE condition",
   )
   let keep = filter_rows(rel, bound)
@@ -3868,5 +3890,117 @@ fn sort_index_array(
       order[i] = buffer[i]
     }
     width = width * 2
+  }
+}
+
+///|
+/// Return the `limit` row indices starting at `offset` in the same stable order as
+/// `sort_row_indices`, using a bounded max-heap of size `k = offset + limit` when `k` is
+/// smaller than half the input (`O(n log k)` comparisons, `O(k)` memory) and falling back
+/// to `sort_row_indices` otherwise.
+fn top_n_row_indices(
+  row_count : Int32,
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+  limit : Int32,
+  offset : Int32,
+) -> Array[Int32] raise EngineError {
+  check_active_cancel()
+  if row_count <= 0 || limit <= 0 || offset >= row_count {
+    return []
+  }
+  let start = if offset < 0 { 0 } else { offset }
+  let available = row_count - start
+  let take = if limit > available { available } else { limit }
+  let k = start + take
+  if k >= row_count || k > row_count / 2 {
+    let order = sort_row_indices(
+      row_count, key_columns, descending, nulls_first,
+    )
+    return Array::makei(take, fn(i) { order[start + i] })
+  }
+  // Max-heap under the stable total order (compare_row_indices, tie-break by original index):
+  // heap[0] is always the worst (largest) of the current top-k rows.
+  let heap : Array[Int32] = Array::makei(k, fn(i) { i })
+  fn cmp_stable(a : Int32, b : Int32) -> Int32 {
+    let c = compare_row_indices(
+      key_columns,
+      descending,
+      nulls_first,
+      a.to_int(),
+      b.to_int(),
+    )
+    if c != 0 {
+      c
+    } else if a < b {
+      -1
+    } else if a > b {
+      1
+    } else {
+      0
+    }
+  }
+  fn sift_down(len : Int32, start_idx : Int32) -> Unit {
+    let mut idx = start_idx
+    while true {
+      let left = idx * 2 + 1
+      if left >= len {
+        break
+      }
+      let right = left + 1
+      let mut largest = left
+      if right < len && cmp_stable(heap[right], heap[left]) > 0 {
+        largest = right
+      }
+      if cmp_stable(heap[largest], heap[idx]) > 0 {
+        let tmp = heap[idx]
+        heap[idx] = heap[largest]
+        heap[largest] = tmp
+        idx = largest
+      } else {
+        break
+      }
+    }
+  }
+  let mut i = k / 2 - 1
+  while i >= 0 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    sift_down(k, i)
+    i = i - 1
+  }
+  for r = k; r < row_count; r = r + 1 {
+    if (r & 2047) == 0 {
+      check_active_cancel()
+    }
+    if compare_row_indices(
+        key_columns,
+        descending,
+        nulls_first,
+        r,
+        heap[0].to_int(),
+      ) <
+      0 {
+      heap[0] = r
+      sift_down(k, 0)
+    }
+  }
+  let mut end = k - 1
+  while end > 0 {
+    if (end & 2047) == 0 {
+      check_active_cancel()
+    }
+    let tmp = heap[0]
+    heap[0] = heap[end]
+    heap[end] = tmp
+    sift_down(end, 0)
+    end = end - 1
+  }
+  if start == 0 {
+    heap
+  } else {
+    Array::makei(take, fn(j) { heap[start + j] })
   }
 }

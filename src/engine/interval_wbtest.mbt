@@ -48,7 +48,7 @@ test "interval text parser matches duckdb for the implemented forms" {
   inspect(parsed_interval_text("1 DAY"), content="1 day")
   inspect(parsed_interval_text("0 seconds"), content="00:00:00")
   inspect(parsed_interval_text("1 second"), content="00:00:01")
-  inspect(parsed_interval_text("1"), content="REFUSED")
+  inspect(parsed_interval_text("1"), content="00:00:01")
   // DuckDB 2.0.1 rejects this SQL-standard spelling when casting from a string, so accepting
   // it would be a deviation rather than compatibility.
   inspect(parsed_interval_text("1-2"), content="REFUSED")
@@ -200,4 +200,17 @@ test "interval comparison, arithmetic, casts and normalisation match duckdb" {
     let (sql, expected) = entry
     inspect(text_of(run(db, sql)), content=expected)
   }
+}
+
+///|
+test "interval: parses bare fractional seconds and extended hours" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      db
+      .execute("SELECT '876:54:32.101234'::INTERVAL, '47.210'::INTERVAL")
+      .unwrap(),
+    ),
+    content="876:54:32.101234|00:00:47.21",
+  )
 }

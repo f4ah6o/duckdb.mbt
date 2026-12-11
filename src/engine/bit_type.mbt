@@ -11,7 +11,7 @@
 ///|
 /// The canonical payload text. The empty bitstring is the one-bit zero: measured on 2.0.1,
 /// `''::BIT` renders `0`, bit_length is 1 and it equals `'0'::BIT`.
-pub fn bit_text_canonical(text : String) -> String {
+fn bit_text_canonical(text : String) -> String {
   if text == "" {
     "0"
   } else {
@@ -20,22 +20,9 @@ pub fn bit_text_canonical(text : String) -> String {
 }
 
 ///|
-/// The bit text of a BIT scalar, or a loud failure when the payload is not text.
-pub fn bit_value_text(value : Scalar) -> String raise EngineError {
-  match value {
-    Scalar::String(text) => bit_text_canonical(text)
-    Scalar::Null => "0"
-    _ =>
-      raise EngineError::Internal(
-        message="a BIT value reached evaluation without a bit-text payload",
-      )
-  }
-}
-
-///|
 /// Convert VARCHAR to BIT. Only `0` and `1` are accepted; the empty string is the one-bit zero
 /// (oracle-checked). Any other character is DuckDB's conversion error.
-pub fn cast_varchar_to_bit(value : Scalar) -> Scalar raise EngineError {
+fn cast_varchar_to_bit(value : Scalar) -> Scalar raise EngineError {
   match value {
     Scalar::Null => Scalar::Null
     Scalar::String(text) => {
@@ -65,7 +52,7 @@ pub fn cast_varchar_to_bit(value : Scalar) -> Scalar raise EngineError {
 /// Convert BLOB to BIT: every byte contributes eight bits, most significant first. An EMPTY BLOB
 /// is a conversion error (oracle: `''::BLOB::BIT` is `Conversion Error: Cannot cast empty BLOB
 /// to BIT`), which is exactly what makes TRY_CAST answer NULL for it.
-pub fn cast_blob_to_bit(value : Scalar) -> Scalar raise EngineError {
+fn cast_blob_to_bit(value : Scalar) -> Scalar raise EngineError {
   match value {
     Scalar::Null => Scalar::Null
     Scalar::Blob(bytes) => {
@@ -98,7 +85,7 @@ pub fn cast_blob_to_bit(value : Scalar) -> Scalar raise EngineError {
 ///|
 /// BIT to BLOB: the bits are LEFT-padded to a whole byte and read most significant first
 /// (oracle: `'0101'::BIT::BLOB` is `\x05` and `'1010'` is `\x0A`).
-pub fn bit_to_blob(value : Scalar) -> Scalar raise EngineError {
+fn bit_to_blob(value : Scalar) -> Scalar raise EngineError {
   match value {
     Scalar::Null => Scalar::Null
     Scalar::String(text) => {
@@ -183,7 +170,7 @@ fn bit_bigint_to_bits(value : @big.BigInt, width : Int32) -> String {
 ///|
 /// An integer scalar as a BIT of its own TYPE's width, in two's complement:
 /// `5::TINYINT::BIT` is `00000101` and `(-1)::TINYINT::BIT` is `11111111` (oracle-checked).
-pub fn integer_to_bit(
+fn integer_to_bit(
   value : Scalar,
   type_ : LogicalType,
 ) -> Scalar raise EngineError {
@@ -218,7 +205,7 @@ pub fn integer_to_bit(
 /// A BIT as an integer of the target type, or DuckDB's conversion error when the bits do not
 /// fit: `'11111111'::BIT::TINYINT` is -1 (the eight bits ARE the target width), `'1'::BIT` is 1
 /// (a shorter string is not sign-extended), and nine bits into TINYINT is out of range.
-pub fn bit_to_integer(
+fn bit_to_integer(
   value : Scalar,
   target : LogicalType,
 ) -> Scalar raise EngineError {
@@ -281,7 +268,7 @@ fn bit_bigint_to_int64(value : @big.BigInt) -> Int64 raise EngineError {
 
 ///|
 /// How many one bits the text holds.
-pub fn bit_count_text(text : String) -> Int64 {
+fn bit_count_text(text : String) -> Int64 {
   let mut count = 0L
   for ch in bit_text_canonical(text) {
     if ch == '1' {
@@ -294,10 +281,7 @@ pub fn bit_count_text(text : String) -> Int64 {
 ///|
 /// `get_bit(bitstring, index)`: the bit at `index`, counting from the LEFT (oracle: index 0 of
 /// `010110` is 0 and index 1 is 1). An index outside the string is an invalid-argument error.
-pub fn bit_get(
-  value : Scalar,
-  index_value : Scalar,
-) -> Scalar raise EngineError {
+fn bit_get(value : Scalar, index_value : Scalar) -> Scalar raise EngineError {
   match (value, index_value) {
     (Scalar::Null, _) | (_, Scalar::Null) => Scalar::Null
     (Scalar::String(text), Scalar::Int(index)) => {
@@ -324,7 +308,7 @@ pub fn bit_get(
 ///|
 /// `BIT_AND`/`BIT_OR`/`BIT_XOR` over two bitstrings. DuckDB requires EQUAL lengths (measured:
 /// OR of a 4-bit and a 5-bit string is `Cannot OR bit strings of different sizes`).
-pub fn bit_binary_text(
+fn bit_binary_text(
   op : String,
   left : String,
   right : String,
@@ -356,7 +340,7 @@ pub fn bit_binary_text(
 /// observed min and max of the group (DuckDB reads them from the scan statistics; for a table
 /// built by CREATE TABLE AS the observed extremes are the same numbers). A range longer than
 /// INT32_MAX is DuckDB's out-of-range error.
-pub fn bitstring_agg_text(
+fn bitstring_agg_text(
   values : Array[Scalar],
   explicit_range : Scalar?,
 ) -> Scalar raise EngineError {

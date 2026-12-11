@@ -6,7 +6,7 @@
 /// substituting the argument expressions into the parameter positions and re-reading the
 /// result, and a token-level substitution is exact for every body -- including one that hides
 /// its parameters inside a subquery, which an expression tree carries as opaque text.
-pub(all) struct Macro {
+priv struct Macro {
   name : String
   params : Array[String]
   /// The body exactly as written after `AS` (or `AS TABLE`), in the statement's own text.

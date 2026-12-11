@@ -154,9 +154,14 @@ test "vbool cancellation at the next 2048-row block returns Interrupted" {
   })
   let interrupted = try {
     ignore(
-      with_cancel_tokens(Some(token), None, () => {
-        filter_rows(Relation::unit(2049), BLiteral(Bool(true), Boolean))
-      }),
+      with_exec_context(
+        {
+          ..active_exec_context.val,
+          cancel_token: Some(token),
+          stream_token: None,
+        },
+        () => filter_rows(Relation::unit(2049), BLiteral(Bool(true), Boolean)),
+      ),
     )
     false
   } catch {

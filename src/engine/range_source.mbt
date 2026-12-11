@@ -8,7 +8,7 @@
 ///
 /// The count is part of the data, not of the values, so an empty range still has a schema:
 /// `range(0) t(i)` has zero rows and a BIGINT column `i`, and `SELECT i` must bind to it.
-pub(all) struct RangeSource {
+priv struct RangeSource {
   start : Int64
   step : Int64
   count : Int32
@@ -30,10 +30,7 @@ pub(all) struct RangeSource {
 /// then the table alias, then `range` itself. Verified against the oracle (`range(3) r` reports
 /// `r`). DuckDB also keeps the base name reachable through the table alias; this engine carries
 /// one name per column, so that spelling is not available (it is a binder error, not a value).
-pub fn range_column_name(
-  as_name : String?,
-  column_names : Array[String],
-) -> String {
+fn range_column_name(as_name : String?, column_names : Array[String]) -> String {
   // DuckDB 2.0.1 uses the FIRST column alias and ignores any extras (`range(3) r(i, j)` reports
   // `i` and answers 0,1,2); matching that keeps this a naming rule rather than a new refusal.
   if column_names.length() >= 1 {
@@ -106,7 +103,7 @@ fn range_slice_relation(
 ///|
 /// Materialise a range source, or refuse by name when the consumer needs more rows than the
 /// executor can hold.
-pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
+fn range_relation(source : RangeSource) -> Relation raise EngineError {
   check_active_cancel()
   if source.count > max_materialised_range_rows {
     raise EngineError::NotSupported(

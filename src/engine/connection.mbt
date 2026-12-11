@@ -186,19 +186,11 @@ fn[T] with_connection_runtime(
     Some(c) => {
       let saved_settings = SessionSettings::from_database(c.db)
       c.settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      errdefer {
-        saved_settings.apply_to_db(c.db)
-        install_session_arithmetic(c.db)
-        install_session_collation(c.db)
-        c.mark_tx_aborted()
-      }
-      let res = with_active_connection(conn, work)
-      saved_settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      res
+      defer saved_settings.apply_to_db(c.db)
+      errdefer c.mark_tx_aborted()
+      with_exec_context(ExecContext::from_settings(c.settings), () => {
+        with_active_connection(conn, work)
+      })
     }
   }
 }
@@ -557,8 +549,6 @@ fn[T] Connection::run_in_context(
 
   self.settings.apply_to_db(db)
   db.prepared = self.prepared
-  install_session_arithmetic(db)
-  install_session_collation(db)
 
   match self.tx {
     Some(tx) => {
@@ -611,10 +601,12 @@ fn[T] Connection::run_in_context(
     }
   }
 
-  let outcome = with_active_connection(Some(self), fn() {
-    Ok(work()) catch {
-      err => Err(err)
-    }
+  let outcome = with_exec_context(ExecContext::from_settings(self.settings), () => {
+    with_active_connection(Some(self), fn() {
+      Ok(work()) catch {
+        err => Err(err)
+      }
+    })
   })
 
   match outcome {
@@ -1281,21 +1273,27 @@ fn Connection::parse_ordinary_statement(
   self : Connection,
   sql : String,
 ) -> Statement raise EngineError {
-  self.run_in_context(false, () => {
-    let expanded = expand_macro_calls(self.db, sql)
-    match
-      parse_sql_with(
-        expanded,
-        self.db.regex_match_operator_full,
-        default_order_descending=self.db.default_order_descending,
-        max_expression_depth=self.db.max_expression_depth,
-        enum_types=self.db.enums,
-        alias_types=self.db.alias_types,
-      ) {
-      Ok(stmt) => stmt
-      Err(error) => raise error
-    }
-  })
+  self.run_in_context(false, () => self.db.parse_scoped_statement(sql))
+}
+
+///|
+fn Database::parse_scoped_statement(
+  self : Database,
+  sql : String,
+) -> Statement raise EngineError {
+  let expanded = expand_macro_calls(self, sql)
+  match
+    parse_sql_with(
+      expanded,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+      enum_types=self.enums,
+      alias_types=self.alias_types,
+    ) {
+    Ok(stmt) => stmt
+    Err(error) => raise error
+  }
 }
 
 ///|
