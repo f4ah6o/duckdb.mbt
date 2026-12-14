@@ -4,16 +4,18 @@
 [mooncakes.io](https://mooncakes.io/docs/f4ah6o/duckdb)
 [License](LICENSE)
 
-Zero-FFI, ultra-lightweight, instant-start DuckDB-compatible SQL engine in Pure MoonBit (`@f12o/duckdb` for JS ESM / Wasm-GC, `f4ah6o/duckdb/engine` for MoonBit), alongside native (`libduckdb`), Node.js (`@duckdb/node-api`), and browser WASM (`@duckdb/duckdb-wasm`) bindings plus Quack remote protocol helpers (`f4ah6o/duckdb/quack`).
+DuckDB for MoonBit and JavaScript/WebAssembly: a **zero-FFI, instant-start Pure MoonBit SQL engine** targeting DuckDB 2.0.1 (`@f12o/duckdb` on npm and `f4ah6o/duckdb/engine` in MoonBit), alongside **DuckDB FFI bindings** (`f4ah6o/duckdb` for Native `libduckdb`, Node.js `@duckdb/node-api`, and Browser `@duckdb/duckdb-wasm`) and **Quack remote protocol helpers** (`f4ah6o/duckdb/quack`).
 
-The pure engine uses a Lean-checked kernel for `WHERE` predicates built from Boolean
-logic and comparisons between an `INTEGER` column and an integer literal. Its [guarantee ledger](docs/BOOLEAN-WHERE-GUARANTEE.md)
-distinguishes the IR theorems from DuckDB 2.0.1 measurements and runtime tests.
-For direct `INTEGER` arithmetic, the [arithmetic ledger](docs/INTEGER-ARITH-GUARANTEE.md)
-explains when an evaluated row returns a value, NULL, or an overflow error, and why this
-does not determine whether an optimizer evaluates a guarded expression.
+## Choose Your Package
 
-## Quick Start (`@f12o/duckdb` — Browser / Edge / Node)
+| Package / Distribution | Runtime / Targets | Dependencies | Best For |
+|---|---|---|---|
+| **`@f12o/duckdb`** (npm, v0.9.1) | Browser, Edge Workers, Node, Bun, Deno (`js` ESM / `wasm-gc`) | Zero runtime dependencies | Lightweight synchronous in-memory SQL (~10k–100k rows), fast cold starts, unit tests |
+| **`f4ah6o/duckdb/engine`** (MoonBit) | `js`, `wasm-gc`, `wasm`, `native` | `moonbitlang/core` only (no FFI, no `libduckdb`) | Pure MoonBit embedded SQL on any MoonBit target |
+| **`f4ah6o/duckdb`** (MoonBit) | `native`, `js` (`wasm`/`wasm-gc` are stubs) | `libduckdb`, `@duckdb/node-api`, or `@duckdb/duckdb-wasm` | Full DuckDB engine features, large Parquet/CSV/Arrow workloads, extensions |
+| **`f4ah6o/duckdb/quack`** (MoonBit) | `native`, `js` | Requires `f4ah6o/duckdb` connection | Querying and attaching remote DuckDB `quack` endpoints |
+
+## Quick Start: JavaScript / TypeScript (`@f12o/duckdb`)
 
 ```bash
 pnpm add @f12o/duckdb
@@ -32,10 +34,10 @@ const rows = db.query("SELECT region, SUM(amount) AS total FROM sales GROUP BY r
 db.close();
 ```
 
-- **Default entry (`@f12o/duckdb`)**: zero-dependency Pure ESM (`target=js`). Synchronous `query()` with no Web Worker, no `.wasm` loader, and no Node built-ins — works in browsers, Node, Bun, Deno, and Cloudflare Workers.
+- **Default entry (`@f12o/duckdb`)**: zero-dependency Pure ESM (`target=js`). Synchronous `query()` with no Web Worker, no `.wasm` loader, and no Node built-ins — works in browsers, Node (>= 22), Bun, Deno, and Cloudflare Workers.
 - **Wasm-GC entry (`@f12o/duckdb/wasm`)**: optional `loadDuckDB(bytes)` entry paired with `@f12o/duckdb/core.wasm` for Wasm-GC environments.
 
-## `@f12o/duckdb` vs `@duckdb/duckdb-wasm`
+### `@f12o/duckdb` vs `@duckdb/duckdb-wasm`
 
 Refresh this table with `pnpm run build:bindings && pnpm run bench:vs-wasm -- --update-readme`, and
 verify the committed table with `pnpm run check:bench-readme`.
@@ -52,23 +54,12 @@ verify the committed table with `pnpm run check:bench-readme`.
 | Edge / Sync API | Yes (no Worker, no Wasm loader) | Async Worker / Wasm init |
 <!-- bench:vs-duckdb-wasm:end -->
 
-The table is one recorded run (`benchmarks/vs_duckdb_wasm.json` names the machine and versions);
-timings are machine-specific. SQL coverage is tracked separately in [CONFORMANCE.md](CONFORMANCE.md).
-
-### When to use / When NOT to use
+The table is one recorded run (`benchmarks/vs_duckdb_wasm.json` names the machine and versions); timings are machine-specific. SQL coverage is tracked separately in [CONFORMANCE.md](CONFORMANCE.md).
 
 - **Use `@f12o/duckdb`** for Edge Workers (Cloudflare Workers / Deno Deploy), lightweight browser UI filtering, Vitest/unit tests, and in-memory SQL over arrays or CSV up to ~10k–100k rows where bundle size, cold-start latency, and synchronous ergonomics matter.
 - **Use `@duckdb/duckdb-wasm`** (or native DuckDB) for multi-hundred-MB to multi-GB Parquet/Arrow files, SIMD-accelerated OLAP scans, HTTP range-request queries, or full DuckDB extension/SQL coverage.
 
-## Packages
-
-| Package | Purpose | Supported Targets |
-|---|---|---|
-| `f4ah6o/duckdb` | DuckDB bindings (C API, Node API, Browser WASM) | `native`, `js` (`wasm`/`wasm-gc` are stubs) |
-| `f4ah6o/duckdb/engine` | Pure MoonBit SQL engine (zero FFI, `moonbitlang/core` only) | `js`, `wasm-gc`, `wasm`, `native` |
-| `f4ah6o/duckdb/quack` | Thin SQL wrappers for DuckDB's `quack` remote protocol extension | `native`, `js` |
-
-## Quick Start
+## Quick Start: MoonBit
 
 Add the module to your MoonBit project:
 
@@ -76,7 +67,7 @@ Add the module to your MoonBit project:
 moon add f4ah6o/duckdb
 ```
 
-Import the package you need in `moon.pkg`:
+Import the packages you need in `moon.pkg`:
 
 ```moonbit
 import {
@@ -84,6 +75,28 @@ import {
   "f4ah6o/duckdb/engine",
 }
 ```
+
+### Pure MoonBit Engine (`f4ah6o/duckdb/engine`)
+
+Runs without FFI or `libduckdb` across `js`, `wasm-gc`, `wasm`, and `native`.
+
+```mbt nocheck
+let db = @engine.Database::new()
+let conn = db.connect()
+match conn.execute("SELECT 1 AS a, 'duck' AS b") {
+  Ok(out) => {
+    println("columns: \{out.names}")
+    println("chunks: \{out.chunks.length()}")
+  }
+  Err(err) => println("[\{err.category()}] \{err.message()}")
+}
+conn.close()
+```
+
+**Current status (DuckDB v2.0.1 target):**
+- **Conformance**: **71 / 71 PASS** on the differential regression corpus across `js`, `wasm-gc`, `wasm`, and `native`; **9,469 PASS / 0 MISMATCH / 37 UNSUPPORTED** of 9,506 judged cases on the pinned DuckDB v2.0.1 SQLLogicTest corpus (366 files). Live generated numbers are in [CONFORMANCE.md](CONFORMANCE.md) and the ranked unsupported backlog is in [docs/UNSUPPORTED.md](docs/UNSUPPORTED.md).
+- **Streaming & extensibility**: Supports `Database::open_query` / `Connection::open_query` (`QueryStream`), `Database::stream` (`ChunkStream`), `CancelToken`, and `ExternalCatalog` attachment.
+- **Formally checked kernels**: Uses Lean-checked kernels for Boolean/integer-literal `WHERE` predicates ([docs/BOOLEAN-WHERE-GUARANTEE.md](docs/BOOLEAN-WHERE-GUARANTEE.md)) and direct `INTEGER` arithmetic ([docs/INTEGER-ARITH-GUARANTEE.md](docs/INTEGER-ARITH-GUARANTEE.md)).
 
 ### DuckDB Bindings (`f4ah6o/duckdb`)
 
@@ -116,27 +129,6 @@ import {
 - **JS (Node.js)**: install `@duckdb/node-api` in your JS project.
 - **JS (Browser WASM)**: install `@duckdb/duckdb-wasm` (requires Web `Worker` support).
 
-### Pure MoonBit Engine (`f4ah6o/duckdb/engine`)
-
-`f4ah6o/duckdb/engine` runs completely without FFI or `libduckdb`, making it usable on `wasm`, `wasm-gc`, `js`, and `native` targets alike.
-
-```mbt nocheck
-let db = @engine.Database::new()
-let conn = db.connect()
-match conn.execute("SELECT 1 AS a, 'duck' AS b") {
-  Ok(out) => {
-    println("columns: \{out.names}")
-    println("chunks: \{out.chunks.length()}")
-  }
-  Err(err) => println("[\{err.category()}] \{err.message()}")
-}
-conn.close()
-```
-
-- **Conformance (DuckDB v2.0.1 target)**: 71/71 PASS on the differential regression corpus across `js`, `wasm-gc`, `wasm`, and `native`; 9,469 PASS / 0 MISMATCH / 37 UNSUPPORTED of 9,506 judged on the pinned DuckDB v2.0.1 SQLLogicTest corpus (366 files).
-- **Streaming & cancellation**: supports `Database::open_query` / `Connection::open_query` (`QueryStream`), `Database::stream` (`ChunkStream`), `CancelToken`, and `ExternalCatalog` attachment.
-- See [CONFORMANCE.md](CONFORMANCE.md) for live generated numbers and [docs/UNSUPPORTED.md](docs/UNSUPPORTED.md) for the ranked unsupported feature backlog.
-
 ## Feature Support Matrix (`f4ah6o/duckdb`)
 
 The tables below are generated from the runtime `BackendCapabilities` table (`src/duckdb_capabilities.mbt`). Run `scripts/support_matrix.sh` after changing capabilities; CI fails on drift.
@@ -167,14 +159,14 @@ The tables below are generated from the runtime `BackendCapabilities` table (`sr
 | Map | ✅ VARCHAR | ✅ VARCHAR | ✅ VARCHAR (Node only) | ❌ | ❌ unsupported |
 <!-- support-matrix:end -->
 
-**Notes & Backend Limitations:**
-- **Decimal**: carries DuckDB's full 128-bit scaled integer (`lower : UInt64`, `upper : Int64`, two's complement). Use `decimal_from_hugeint`, `decimal_from_parts`, and `decimal_to_parts` (`BigInt` whole part + signed fractional remainder) for exact round-trips; `decimal_to_double` loses precision above $2^{53}$.
+**Backend limitations:**
+- **Decimal**: carries DuckDB's full 128-bit scaled integer (`lower : UInt64`, `upper : Int64`). Use `decimal_from_hugeint`, `decimal_from_parts`, and `decimal_to_parts` for exact round-trips; `decimal_to_double` loses precision above $2^{53}$.
 - **List / Struct / Map**: represented as VARCHAR string arrays on bind/append and rely on DuckDB casting.
 - **JS (WASM)**: Appender is unsupported (use `INSERT` statements). Direct prepared parameters are verified only for `Decimal` and `Interval` as strings with an explicit cast (e.g., `?::DECIMAL(10,2)`, `?::INTERVAL`); `Blob`, `List`, `Struct`, and `Map` direct parameters are unsupported.
 - **Appender date/timestamp helpers**: native only.
-- **Arrow Integration**: supports `ArrowResult::to_chunks` and typed `Vector` accessors on all targets. Nested columns (`List`, `Struct`, `Map`) decode to `VectorData::List`/`Struct`/`Map` (`list_parts`/`struct_parts`/`map_parts`); tagged-JSON `Any` fallback is used only for unsupported types (`UNION`, `BIT`, `TIME_TZ`, `BIGNUM`).
+- **Arrow Integration**: supports `ArrowResult::to_chunks` and typed `Vector` accessors on all targets. Nested columns (`List`, `Struct`, `Map`) decode to `VectorData::List`/`Struct`/`Map` (`list_parts`/`struct_parts`/`map_parts`); tagged-JSON `Any` fallback is used only for `UNION`, `BIT`, `TIME_TZ`, and `BIGNUM`.
 
-## Usage Guides
+## Bindings Usage Guides
 
 ### Typed Results
 
@@ -197,7 +189,7 @@ conn.query("SELECT 1 AS a, 2.5 AS b, NULL AS c", on_done=fn(query_result) {
 
 ### Prepared Statements & Error Handling
 
-All `bind_*` methods and `Config::set` return `Result[Unit, DuckDBError]` (synchronous on JS as well as native). Errors use structured variants (`Query`, `Prepare`, `Bind`, `Append`, `Unsupported`, `Closed`, `InvalidArgument`, `Backend`, `DuckDB`) with `err.message()` and `err.error_type()`.
+All `bind_*` methods and `Config::set` return `Result[Unit, DuckDBError]` (synchronous on both JS and native). Errors use structured variants (`Query`, `Prepare`, `Bind`, `Append`, `Unsupported`, `Closed`, `InvalidArgument`, `Backend`, `DuckDB`) with `err.message()` and `err.error_type()`.
 
 ```mbt nocheck
 match stmt.bind_int(1, 42) {
@@ -243,59 +235,9 @@ conn.query_stream(
 )
 ```
 
-<details>
-<summary>Streaming aggregation example (per-row chunk iteration)</summary>
-
-```mbt nocheck
-pub struct Aggregates {
-  mut total_rows : Int
-  mut sum_values : Int
-}
-
-let agg = Ref::new({ total_rows: 0, sum_values: 0 })
-let done = Ref::new(false)
-
-conn.query_stream(
-  "SELECT value FROM measurements",
-  on_done=fn(stream_result) {
-    match stream_result {
-      Ok(stream) => {
-        while !done.val {
-          stream.next(on_done=fn(chunk_result) {
-            match chunk_result {
-              Ok(Some(chunk)) =>
-                for row = 0; row < chunk.row_count(); row = row + 1 {
-                  match chunk.cell(row, 0) {
-                    Some(v) => {
-                      agg.val.total_rows += 1
-                      agg.val.sum_values += parse_int(v)
-                    }
-                    None => ()
-                  }
-                }
-              Ok(None) => done.val = true
-              Err(err) => {
-                done.val = true
-                println("error: \{err.message()}")
-              }
-            }
-          })
-        }
-        stream.close(on_done=fn(_) {
-          println("Total: \{agg.val.total_rows}, Sum: \{agg.val.sum_values}")
-        })
-      }
-      Err(err) => println("stream failed: \{err.message()}")
-    }
-  },
-)
-```
-
-</details>
-
 ### JS Backend Selection, Capabilities & Config
 
-Select the JS runtime with `JsBackend::Auto` (default: Node in Node.js, WASM in browsers), `JsBackend::Node`, or `JsBackend::Wasm`, and query runtime support via `conn.backend()` and `conn.capabilities()`:
+Select the JS runtime with `JsBackend::Auto` (default: Node in Node.js, WASM in browsers), `JsBackend::Node`, or `JsBackend::Wasm`, and query support via `conn.backend()` and `conn.capabilities()`. Capability-gated operations fail fast before FFI with `DuckDBError::Unsupported(feature~, backend~, message~)`.
 
 ```mbt nocheck
 let config = @duckdb.Config::create()
@@ -320,8 +262,6 @@ let _ = config.set("memory_limit", "1GB")
 )
 ```
 
-Capability-gated operations fail fast before crossing FFI with `DuckDBError::Unsupported(feature~, backend~, message~)`.
-
 ### Browser SharedWorker
 
 To share one in-memory engine across browser tabs (MVP bundle only; pthreads unsupported), serve `web/duckdb-shared-worker.js` at `/duckdb-shared-worker.js` on your page origin and pass `shared_worker_url`:
@@ -333,8 +273,6 @@ To share one in-memory engine across browser tabs (MVP bundle only; pthreads uns
 )
 ```
 
-Each tab gets its own connection; closing the last tab releases the engine.
-
 ### Quack Remote Protocol (`f4ah6o/duckdb/quack`)
 
 Thin SQL wrappers over DuckDB's `quack` extension (`install`, `load`, `serve`, `create_secret`, `query`, `attach`). Non-local endpoints default to HTTPS (`disable_ssl=true` opts into plain HTTP).
@@ -343,7 +281,6 @@ Thin SQL wrappers over DuckDB's `quack` extension (`install`, `load`, `serve`, `
 @quack.install(conn, on_done=fn(_) { () })
 @quack.load(conn, on_done=fn(_) { () })
 @quack.serve(conn, "quack:localhost", token="super_secret", on_done=fn(_) { () })
-
 @quack.create_secret(conn, "super_secret", scope="quack:localhost", on_done=fn(_) { () })
 @quack.query(
   conn,
@@ -364,7 +301,7 @@ Thin SQL wrappers over DuckDB's `quack` extension (`install`, `load`, `serve`, `
 
 ### Native (`libduckdb`)
 
-`scripts/install_libduckdb.sh <version> <prefix>` downloads the matching DuckDB release archive (handling both 1.x `.zip` and 2.0+ `duckdb-shared-libs-*.tar.gz`) and installs headers and shared libraries:
+`scripts/install_libduckdb.sh <version> <prefix>` downloads the matching DuckDB release archive (1.x `.zip` or 2.0+ `duckdb-shared-libs-*.tar.gz`) and installs headers and shared libraries:
 
 ```bash
 # macOS (Homebrew or pinned version)
@@ -375,13 +312,11 @@ brew install duckdb
 sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
 ```
 
-`src/moon.pkg` searches `/opt/homebrew/{include,lib}`, `/usr/local/{include,lib}`, and `/usr/{include,lib}` by default. If you link from a custom prefix:
+`src/moon.pkg` searches `/opt/homebrew/{include,lib}`, `/usr/local/{include,lib}`, and `/usr/{include,lib}` by default. For a custom prefix:
 
 ```bash
 moon build --target native -- -L/usr/local/lib -Wl,-rpath,/usr/local/lib -lduckdb
 ```
-
-If you see `Undefined symbols ... _duckdb_*`, verify that `duckdb.h` and `libduckdb.dylib`/`.so` exist in those search paths.
 
 ### JavaScript & Browser WASM
 
@@ -394,13 +329,13 @@ pnpm test:wasm-browser
 
 ## Supported Versions & CI Coverage
 
-[GitHub Actions](.github/workflows/ci.yml) exercises the full support matrix on every PR. DuckDB and MoonBit toolchain versions (`.tool-versions`: `1.0.0-rc1+3c0520448`) are explicitly pinned and verified by `pnpm check:dep-pins` (`scripts/check_duckdb_pins.mjs`).
+[GitHub Actions](.github/workflows/ci.yml) exercises the full support matrix on every PR. Toolchain and DuckDB versions (`.tool-versions`: `1.0.0-rc1+3c0520448`) are pinned and verified by `pnpm check:dep-pins`.
 
 | Backend | Command | Runner | DuckDB under test |
-|---------|---------|--------|-------------------|
-| Native | `moon check --target native` + `moon test --target native` | `macos-latest` (2.0.1 only), `ubuntu-latest` | libduckdb `1.5.6`, `2.0.1` |
-| JS (Node) | `moon check --target js` + `moon test --target js` | `ubuntu-latest`, Node 24 | `@duckdb/node-api` `1.5.6-r.2` (minimum), `2.0.1-r.1` (pinned) |
-| JS (WASM) | `pnpm test:wasm-browser` (Playwright Chromium) | `ubuntu-latest` | `@duckdb/duckdb-wasm` `1.33.1-dev18.0` (minimum), `1.33.1-dev115.0` (compatibility), `1.33.1-dev128.0` (pinned) |
+|---|---|---|---|
+| Native | `moon check --target native` + `moon test --target native` | `macos-latest` (2.0.1), `ubuntu-latest` | libduckdb `1.5.6`, `2.0.1` |
+| JS (Node) | `moon check --target js` + `moon test --target js` | `ubuntu-latest`, Node 24 | `@duckdb/node-api` `1.5.6-r.2` (min), `2.0.1-r.1` (pinned) |
+| JS (WASM) | `pnpm test:wasm-browser` (Playwright Chromium) | `ubuntu-latest` | `@duckdb/duckdb-wasm` `1.33.1-dev18.0` (min), `1.33.1-dev115.0` (compat), `1.33.1-dev128.0` (pinned) |
 
 <details>
 <summary>DuckDB 2.0 behavioral changes affecting callers</summary>
@@ -428,5 +363,6 @@ DuckDB 1.4 reached EOL on 2026-11-17; CI targets the 1.5 and 2.0 lines (Browser 
 
 - [MIGRATION.md](MIGRATION.md) — 0.6.4 → 0.7.0 breaking changes and before/after examples
 - [CONFORMANCE.md](CONFORMANCE.md) — `f4ah6o/duckdb/engine` differential & SQLLogicTest conformance dashboard
+- [docs/UNSUPPORTED.md](docs/UNSUPPORTED.md) — ranked unsupported SQL feature backlog
 - [SUITE-STATUS.md](SUITE-STATUS.md) — full module test totals by target
 - [LICENSE](LICENSE) — Apache-2.0
