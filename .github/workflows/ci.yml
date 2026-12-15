@@ -175,7 +175,7 @@ jobs:
 
       - name: Preserve SQL, seed, version and complete measured rows
         if: matrix.duckdb_node_api == '2.0.1-r.1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vbool-oracle
           path: |
