@@ -29,7 +29,7 @@ jobs:
           diff -u ../../src/engine/bool_where_generated.mbt "$RUNNER_TEMP/bool_where_generated.mbt"
           lake exe generateArith > "$RUNNER_TEMP/int_arith_generated.mbt"
           diff -u ../../src/engine/int_arith_generated.mbt "$RUNNER_TEMP/int_arith_generated.mbt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bool-where-axioms
           path: ${{ runner.temp }}/bool-where-axioms.json
