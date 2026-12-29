@@ -43,8 +43,8 @@
   },
   "homepage": "https://github.com/f4ah6o/duckdb.mbt#readme",
   "dependencies": {
-    "@duckdb/duckdb-wasm": "1.33.1-dev128.0",
-    "@duckdb/node-api": "2.0.1-r.1"
+    "@duckdb/duckdb-wasm": "1.33.1-dev136.0",
+    "@duckdb/node-api": "2.0.1-r.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
